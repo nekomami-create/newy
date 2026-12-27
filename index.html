@@ -15,6 +15,8 @@ canvas:active{cursor:grabbing}
 h1{position:fixed;z-index:1;left:0;right:0;top:14px;margin:0;text-align:center;pointer-events:none;
  font:400 clamp(30px,7.6vw,52px)/1.1 "Yuji Syuku","Yu Mincho",serif;color:#a81e31;-webkit-text-stroke:7px #fffaf0;paint-order:stroke fill}
 h1 span{display:inline-block;transition:transform .16s cubic-bezier(.3,2,.5,1),opacity .1s}
+h1 div+div{font-size:.84em;line-height:1.31}
+h1 [hidden]{display:none}
 h1 .off{opacity:0;transform:scale(.2)}
 nav{position:fixed;z-index:1;left:0;right:0;bottom:30px;display:flex;flex-wrap:wrap;justify-content:center;gap:8px;padding:0 12px}
 button{min-height:46px;padding:0 18px;border:2px solid #22305c;border-radius:23px;background:#fffaf0;color:#22305c;font:700 16px "Zen Maru Gothic","Yu Gothic",sans-serif;cursor:pointer}
@@ -29,7 +31,7 @@ button[aria-pressed=true]{background:#22305c;color:#fffaf0}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","orbit":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/controls/OrbitControls.js"}}</script>
 </head><body>
-<h1 id="cap" aria-label="あけましておめでとう"></h1>
+<h1 id="cap" aria-label="あけましておめでとう 今年も宜しくお願いします"></h1>
 <p id="msg">ねこを読み込んでいます… <span id="pc"></span></p>
 <nav>
  <button class="main" id="greet">あいさつする</button><button id="wave">手をふる</button>
@@ -37,7 +39,7 @@ button[aria-pressed=true]{background:#22305c;color:#fffaf0}
  <button data-a="0">前</button><button data-a="1.5708">横</button><button data-a="3.1416">後ろ</button>
 </nav>
 <p id="credit">声：VOICEVOX:雀松朱司</p>
-<audio id="voice" src="voice.wav" preload="auto"></audio>
+<audio id="voice" src="greeting.wav" preload="auto"></audio>
 <script type="module">
 // ねこの形・毛・光は Blender で作り、cat.json(目次) と shape.json(中身。base64) に書き出したもの。作り方は blender/web.py
 import * as THREE from 'three';
@@ -75,7 +77,7 @@ const G = { t: { value: 0 }, bend: { value: new THREE.Vector4() }, bow: { value:
 const COMMON = `
 uniform float t, bow, wag, jaw, lift; uniform vec4 bend;
 #define Q ${(1 / J.q).toFixed(8)}
-#if defined(R_torso) || defined(R_armR)
+#if defined(R_torso) || defined(R_armR) || defined(R_handR)
 #define LIT mix(irr.rgb, irr2.rgb, lift)
 #else
 #define LIT irr.rgb
@@ -182,8 +184,8 @@ void main() { vec3 E = normalize(cameraPosition - vW), I = vI * IM, T = vT; floa
 const PIV = 6.4, HP = 11.2, HC = 12.35, node = (pv, par, pp) => { const g = new THREE.Group(), k = new THREE.Group(); g.position.copy(pv).sub(pp); k.position.copy(pv).negate(); g.add(k); par.add(g); g.k = k; return g };
 const O = V(0, 0, 0), world = new THREE.Group(); scene.add(world); world.k = world;
 const cp = V(0, PIV, 0), chest = node(cp, world, O), hp = V(0, HP, 0), head = node(hp, chest, cp);
-const ears = [-1, 1].map(s => node(V(s * 1.7, HC + 1.2, 0), head, hp)), arms = [-1, 1].map(s => node(V(s * 1.72, 9.2, 0), chest, cp));
-const rigs = { static: world, torso: world, tail: world, head, lidL: head, lidR: head, earL: ears[0], earR: ears[1], armL: arms[0], armR: arms[1] };
+const ears = [-1, 1].map(s => node(V(s * 1.7, HC + 1.2, 0), head, hp)), arms = [-1, 1].map(s => node(V(s * 1.72, 9.2, 0), chest, cp)), hands = [-1, 1].map((s, i) => node(V(s * 1.85, 6.15, 0), arms[i], V(s * 1.72, 9.2, 0)));
+const rigs = { static: world, torso: world, tail: world, head, lidL: head, lidR: head, earL: ears[0], earR: ears[1], armL: arms[0], armR: arms[1], handL: hands[0], handR: hands[1] };
 const put = (rig, g, m) => { const o = new THREE.Mesh(g, m); o.frustumCulled = false; rigs[rig].k.add(o); return o };
 for (const m of J.mesh) {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', att(Int16Array, m.pos, 4)); // three が点の数を知るため
@@ -238,8 +240,11 @@ gl.domElement.addEventListener('pointerdown', () => { turn = null; spin(false) }
 document.querySelectorAll('[data-a]').forEach(b => b.onclick = () => { spin(false); turn = +b.dataset.a });
 const goFront = () => { spin(false); turn = -.12 };
 
-const MORA = [[0.15,0.241,1.0,1.0,"あ"],[0.327,0.389,0.62,1.05,"け"],[0.433,0.514,1.0,1.0,"ま"],[0.584,0.634,0.28,1.05,"し"],[0.662,0.731,0.62,1.05,"て"],[0.731,0.808,0.75,0.62,"お"],[0.869,0.923,0.62,1.05,"め"],[0.959,1.02,0.62,1.05,"で"],[1.11,1.197,0.75,0.62,"と"],[1.197,1.356,0.4,0.5,"う"]];
-$('cap').innerHTML = MORA.map(m => `<span>${m[4]}</span>`).join(''); const letters = [...$('cap').children];
+const MORA = [[0.15,0.241,1.0],[0.327,0.389,0.62],[0.433,0.514,1.0],[0.584,0.634,0.28],[0.662,0.731,0.62],[0.731,0.808,0.75],[0.869,0.923,0.62],[0.959,1.022,0.62],[1.113,1.203,0.75],[1.203,1.361,0.4],[1.761,1.799,0.75],[1.86,1.913,0.75],[2.014,2.05,0.28],[2.09,2.154,0.75],[2.204,2.265,0.75],[2.306,2.369,0.75],[2.447,2.5,0.28],[2.547,2.606,0.4],[2.606,2.677,0.75],[2.717,2.789,0.62],[2.841,2.918,1.0],[2.918,2.971,0.35],[3.071,3.1,0.28],[3.14,3.212,1.0],[3.353,3.443,0.15]];
+const CAPS = [[["あ",0.15],["け",0.327],["ま",0.433],["し",0.584],["て",0.662],["お",0.731],["め",0.869],["で",0.959],["と",1.113],["う",1.203]],[["今",1.761],["年",1.86],["も",2.09],["宜",2.204],["し",2.447],["く",2.547],["お",2.606],["願",2.717],["い",2.918],["し",3.071],["ま",3.14],["す",3.353]]];
+// END=話し終わり。LATE=話し終わりに合わせておじぎと笑顔をずらす量
+const END = MORA.at(-1)[1], LATE = END - 1.356, LINE2 = CAPS[1][0][1] - .12;
+$('cap').innerHTML = CAPS.map(l => `<div>${l.map(c => `<span>${c[0]}</span>`).join('')}</div>`).join(''); const lines = [...$('cap').children];
 const clock = new THREE.Clock(); let T = 0, talk = 99, wav = 99; const voice = $('voice');
 $('greet').onclick = () => { goFront(); talk = 0; wav = 99; voice.currentTime = 0; voice.play().catch(() => {}) };
 $('wave').onclick = () => { goFront(); wav = 0 };
@@ -251,18 +256,19 @@ function pace(raw) { if (raw > .25 || ++seen < 20) return; slow += (raw - slow) 
 // ---------- 動き ----------
 function tick() {
   const raw = clock.getDelta(), dt = min(.05, raw); pace(raw); T += dt; talk += dt; wav += dt;
-  if (talk < 2 && !voice.paused && voice.currentTime > 0) talk = voice.currentTime; // 音に口を合わせる
+  if (talk < END + .2 && !voice.paused && voice.currentTime > 0) talk = voice.currentTime; // 音に口を合わせる
   let open = 0; for (const [a, b, o] of MORA) open = max(open, o * bump(talk, a - .05, a + .03, b - .03, b + .05));
-  const m = still ? 0 : 1, bow = bump(talk, 1.5, 1.95, 2.35, 2.95), sp1 = bump(talk, .1, .25, 1.3, 1.5), wv = bump(wav, 0, .35, 2.2, 2.7), blink = T % 3.7, nod = open * sp1;
-  const smile = max(bump(talk, 1.4, 1.62, 2.8, 3.05), bump(wav, 0, .2, 2.35, 2.6)); eyes(max(smile, bump(blink, 3.3, 3.38, 3.4, 3.52) * m), smile > 0 ? 1 : 0); mouth(max(open, .5 * bump(wav, .1, .3, 2.2, 2.5)));
+  const m = still ? 0 : 1, late = talk - LATE, bow = max(bump(late, 1.5, 1.95, 2.35, 2.95), .22 * bump(talk, 1.3, 1.5, 1.55, 1.8)), sp1 = bump(talk, .1, .25, END - .05, END + .15), wv = bump(wav, 0, .35, 2.2, 2.7), blink = T % 3.7, nod = open * sp1;
+  const smile = max(bump(late, 1.4, 1.62, 2.8, 3.05), bump(wav, 0, .2, 2.35, 2.6)); eyes(max(smile, bump(blink, 3.3, 3.38, 3.4, 3.52) * m), smile > 0 ? 1 : 0); mouth(max(open, .5 * bump(wav, .1, .3, 2.2, 2.5)));
   const th = .4 * bow + m * .012 * sin(T * 3.7) - .02 * nod, ph = m * .022 * sin(2.513 * T) * (1 - bow), br = m * .035 * sin(3.696 * T) + .05 * nod;
   G.t.value = T; G.bend.value.set(th, ph, br, m); G.bow.value = bow; G.lift.value = wv; G.wag.value = m * (.2 + .1 * max(sp1, wv));
   chest.rotation.set(th, 0, -ph); chest.position.y = PIV + br;
   head.rotation.set(.1 * bow - .07 * nod + m * .02 * sin(T * 2.1), m * .05 * sin(T * 1.4), -.035 - m * .05 * sin(2.513 * T + .5) * (1 - bow) - .05 * sp1 * sin(7.57 * talk) - .07 * wv);
   const ear = m * (bump(T % 5, 1, 1.06, 1.08, 1.16) + bump(T % 5, 1.18, 1.24, 1.26, 1.36)); ears.forEach((e, i) => e.rotation.z = (i ? 1 : -1) * .2 * ear);
   arms.forEach((a, i) => { const s = i ? 1 : -1; a.rotation.set(-.25 * bow - .1 * nod, 0, s * (.33 + m * .03 * sin(3.696 * T) + .13 * nod - .12 * bow)); if (i) a.rotation.z += wv * (1.95 + .28 * sin(wav * 11)) });
+  hands[1].rotation.y = PI * ss(.15, .85, wv); // 手首を返して肉球を見せる
   if (m) { for (let i = 0; i < NS; i++) { sp[i * 3 + 1] -= dt * (.8 + i % 5 * .18); sp[i * 3] += dt * .3 * sin(T + i); if (sp[i * 3 + 1] < 0) sp[i * 3 + 1] = 20 } snow.geometry.attributes.position.needsUpdate = true }
-  letters.forEach((l, i) => l.classList.toggle('off', talk < MORA[i][0]));
+  const now = talk > LINE2 && late < 3.6 ? 1 : 0; lines.forEach((l, i) => { l.hidden = i !== now; [...l.children].forEach((c, k) => c.classList.toggle('off', talk < CAPS[i][k][1])) });
   if (turn !== null) { const o = cam.position.clone().sub(orb.target), s = new THREE.Spherical().setFromVector3(o); let k = (turn - s.theta) % (2 * PI); if (k > PI) k -= 2 * PI; if (k < -PI) k += 2 * PI; s.theta += k * (1 - exp(-dt * 6)); s.phi += (1.48 - s.phi) * (1 - exp(-dt * 6)); cam.position.setFromSpherical(s).add(orb.target); if (abs(k) < .003) turn = null }
   orb.update(dt); gl.render(scene, cam); if (gl.domElement.style.visibility) { gl.domElement.style.visibility = ''; $('msg').remove() }
 }
