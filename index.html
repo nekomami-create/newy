@@ -245,7 +245,7 @@ const CAPS = [[["あ",0.15],["け",0.327],["ま",0.433],["し",0.584],["て",0.6
 // END=話し終わり。LATE=話し終わりに合わせておじぎと笑顔をずらす量
 const END = MORA.at(-1)[1], LATE = END - 1.356, LINE2 = CAPS[1][0][1] - .12;
 $('cap').innerHTML = CAPS.map(l => `<div>${l.map(c => `<span>${c[0]}</span>`).join('')}</div>`).join(''); const lines = [...$('cap').children];
-const clock = new THREE.Clock(); let T = 0, talk = 99, wav = 99; const voice = $('voice');
+const clock = new THREE.Clock(); let T = 0, talk = 99, wav = 99, lips = 0, sway = 0; const voice = $('voice');
 $('greet').onclick = () => { goFront(); talk = 0; wav = 99; voice.currentTime = 0; voice.play().catch(() => {}) };
 $('wave').onclick = () => { goFront(); wav = 0 };
 
@@ -256,14 +256,15 @@ function pace(raw) { if (raw > .25 || ++seen < 20) return; slow += (raw - slow) 
 // ---------- 動き ----------
 function tick() {
   const raw = clock.getDelta(), dt = min(.05, raw); pace(raw); T += dt; talk += dt; wav += dt;
-  if (talk < END + .2 && !voice.paused && voice.currentTime > 0) talk = voice.currentTime; // 音に口を合わせる
-  let open = 0; for (const [a, b, o] of MORA) open = max(open, o * bump(talk, a - .05, a + .03, b - .03, b + .05));
-  const m = still ? 0 : 1, late = talk - LATE, bow = max(bump(late, 1.5, 1.95, 2.35, 2.95), .22 * bump(talk, 1.3, 1.5, 1.55, 1.8)), sp1 = bump(talk, .1, .25, END - .05, END + .15), wv = bump(wav, 0, .35, 2.2, 2.7), blink = T % 3.7, nod = open * sp1;
+  if (talk < END + .2 && !voice.paused && voice.currentTime > 0) { const gap = voice.currentTime - talk; talk += abs(gap) > .2 ? gap : gap * min(1, dt * 6) } // 音の時刻へなめらかに寄せる
+  let open = 0; for (const [a, b, o] of MORA) open = max(open, .85 * o * bump(talk, a - .08, a + .03, b - .02, b + .1));
+  lips += (open - lips) * (1 - exp(-dt / .05)); open = lips;
+  const m = still ? 0 : 1, late = talk - LATE, bow = max(bump(late, 1.5, 1.95, 2.35, 2.95), .22 * bump(talk, 1.3, 1.5, 1.55, 1.8)), sp1 = bump(talk, 0, .5, END - .3, END + .3), wv = bump(wav, 0, .35, 2.2, 2.7), blink = T % 3.7, nod = sway += (.45 * sp1 * (1 + .35 * sin(4.2 * talk)) - sway) * (1 - exp(-dt / .22)); // 体は1音ごとに跳ねず、ゆったり動く
   const smile = max(bump(late, 1.4, 1.62, 2.8, 3.05), bump(wav, 0, .2, 2.35, 2.6)); eyes(max(smile, bump(blink, 3.3, 3.38, 3.4, 3.52) * m), smile > 0 ? 1 : 0); mouth(max(open, .5 * bump(wav, .1, .3, 2.2, 2.5)));
   const th = .4 * bow + m * .012 * sin(T * 3.7) - .02 * nod, ph = m * .022 * sin(2.513 * T) * (1 - bow), br = m * .035 * sin(3.696 * T) + .05 * nod;
   G.t.value = T; G.bend.value.set(th, ph, br, m); G.bow.value = bow; G.lift.value = wv; G.wag.value = m * (.2 + .1 * max(sp1, wv));
   chest.rotation.set(th, 0, -ph); chest.position.y = PIV + br;
-  head.rotation.set(.1 * bow - .07 * nod + m * .02 * sin(T * 2.1), m * .05 * sin(T * 1.4), -.035 - m * .05 * sin(2.513 * T + .5) * (1 - bow) - .05 * sp1 * sin(7.57 * talk) - .07 * wv);
+  head.rotation.set(.1 * bow - .07 * nod + m * .02 * sin(T * 2.1), m * .05 * sin(T * 1.4), -.035 - m * .05 * sin(2.513 * T + .5) * (1 - bow) - .04 * sp1 * sin(3.3 * talk) - .07 * wv);
   const ear = m * (bump(T % 5, 1, 1.06, 1.08, 1.16) + bump(T % 5, 1.18, 1.24, 1.26, 1.36)); ears.forEach((e, i) => e.rotation.z = (i ? 1 : -1) * .2 * ear);
   arms.forEach((a, i) => { const s = i ? 1 : -1; a.rotation.set(-.25 * bow - .1 * nod, 0, s * (.33 + m * .03 * sin(3.696 * T) + .13 * nod - .12 * bow)); if (i) a.rotation.z += wv * (1.95 + .28 * sin(wav * 11)) });
   hands[1].rotation.y = PI * ss(.15, .85, wv); // 手首を返して肉球を見せる
