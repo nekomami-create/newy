@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<title>くるくる立体ねこ</title>
+<meta name="claude:search" content="お正月の着物を着た、ふさふさの毛のしま模様のねこの3Dフィギュア。指やマウスで回したり拡大したりでき、ボタンを押すと「あけましておめでとう」と声に出しておじぎをしたり、手をふったりする。夕焼け空と雪の石畳のジオラマ風。3D cat figure, turntable viewer, New Year greeting.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Yuji+Syuku&family=Zen+Maru+Gothic:wght@500;700&display=swap">
+<style>
+:root{color-scheme:light}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;overflow:hidden;color:#2b1c33;font:500 16px/1.5 "Zen Maru Gothic","Yu Gothic",sans-serif;
+ background:linear-gradient(#d3a07a,#cdb58a 40%,#b9b9bf 60%,#a9b2c4)}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+h1{position:fixed;z-index:1;left:0;right:0;top:14px;margin:0;text-align:center;pointer-events:none;
+ font:400 clamp(30px,7.6vw,52px)/1.1 "Yuji Syuku","Yu Mincho",serif;color:#a81e31;-webkit-text-stroke:7px #fffaf0;paint-order:stroke fill}
+h1 span{display:inline-block;transition:transform .16s cubic-bezier(.3,2,.5,1),opacity .1s}
+h1 .off{opacity:0;transform:scale(.2)}
+nav{position:fixed;z-index:1;left:0;right:0;bottom:30px;display:flex;flex-wrap:wrap;justify-content:center;gap:8px;padding:0 12px}
+button{min-height:46px;padding:0 18px;border:2px solid #22305c;border-radius:23px;background:#fffaf0;color:#22305c;font:700 16px "Zen Maru Gothic","Yu Gothic",sans-serif;cursor:pointer}
+button:hover{background:#ffe9c2}
+button:focus-visible{outline:3px solid #a81e31;outline-offset:2px}
+button.main{background:#a81e31;border-color:#a81e31;color:#fff}
+button.main:hover{background:#8b1527}
+button[aria-pressed=true]{background:#22305c;color:#fffaf0}
+#credit{position:fixed;z-index:1;left:0;right:0;bottom:6px;width:max-content;margin:0 auto;padding:0 10px;border-radius:9px;background:#fffaf0;font-size:12px;line-height:18px;pointer-events:none}
+#msg{position:fixed;inset:40% 16px auto;text-align:center}
+@media(max-width:520px){button{padding:0 13px;font-size:15px}nav{gap:6px}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","orbit":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/controls/OrbitControls.js"}}</script>
+</head><body>
+<h1 id="cap" aria-label="あけましておめでとう"></h1>
+<p id="msg">ねこを読み込んでいます… <span id="pc"></span></p>
+<nav>
+ <button class="main" id="greet">あいさつする</button><button id="wave">手をふる</button>
+ <button id="spin" aria-pressed="true">自動で回す</button>
+ <button data-a="0">前</button><button data-a="1.5708">横</button><button data-a="3.1416">後ろ</button>
+</nav>
+<p id="credit">声：VOICEVOX:雀松朱司</p>
+<audio id="voice" src="voice.wav" preload="auto"></audio>
+<script type="module">
+// ねこの形・毛・光は Blender で作り、cat.json(目次) と shape.json(中身。base64) に書き出したもの。作り方は blender/web.py
+import * as THREE from 'three';
+import { OrbitControls } from 'orbit';
+const $ = i => document.getElementById(i), { sin, cos, PI, exp, max, min, abs } = Math;
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const ss = (a, b, x) => { x = min(1, max(0, (x - a) / (b - a))); return x * x * (3 - 2 * x) };
+const bump = (t, a, b, c, d) => ss(a, b, t) * (1 - ss(c, d, t));
+const lin = c => V(...c.map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4));
+
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(28, 1, .5, 300);
+let gl;
+try { gl = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' }) }
+catch (e) { $('msg').textContent = 'この端末では3D表示（WebGL）が使えないようです。'; throw e }
+gl.domElement.style.visibility = 'hidden'; document.body.prepend(gl.domElement);
+
+// ---------- 読み込み ----------
+const get = async (u, n = 3) => { try { const r = await fetch(u); if (!r.ok) throw Error(u + ' ' + r.status); return r } catch (e) { if (n < 2) throw e; await new Promise(r => setTimeout(r, 500)); return get(u, n - 1) } };
+const TEX = {}, CLOTH = ['kimono', 'haori', 'sleeve'];
+async function load() {
+  const pics = Promise.all(CLOTH.flatMap(n => [n, n + '_gold']).map(async n => { const t = TEX[n] = new THREE.Texture(await createImageBitmap(await (await get(n + '.webp')).blob(), { imageOrientation: 'flipY' })); t.flipY = false; t.wrapS = THREE.RepeatWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 8; if (!n.includes('_')) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true }));
+  pics.catch(() => {});
+  const J = await (await get('cat.json')).json(), r = await get('shape.json'), rd = r.body.getReader(), parts = []; let n = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; $('pc').textContent = min(99, n / J.size * 100 | 0) + '%' }
+  const s = atob(JSON.parse(await new Blob(parts).text()).base64), B = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) B[i] = s.charCodeAt(i);
+  await pics; return [J, B.buffer];
+}
+let J, B;
+try { [J, B] = await load() } catch (e) { $('msg').textContent = 'ねこを読み込めませんでした。ページを開き直してみてください。'; throw e }
+const arr = (T, [o, n]) => new T(B, o, n), att = (T, r, k, norm = false) => new THREE.BufferAttribute(arr(T, r), k, norm), ins = (T, r, k, norm = false) => new THREE.InstancedBufferAttribute(arr(T, r), k, norm);
+
+// ---------- 見た目の計算（Blender の空と4つのライトに合わせる） ----------
+const G = { t: { value: 0 }, bend: { value: new THREE.Vector4() }, bow: { value: 0 }, wag: { value: .2 }, jaw: { value: 0 }, lift: { value: 0 }, px: { value: .001 }, thick: { value: 1 } };
+const COMMON = `
+uniform float t, bow, wag, jaw, lift; uniform vec4 bend;
+#define Q ${(1 / J.q).toFixed(8)}
+#if defined(R_torso) || defined(R_armR)
+#define LIT mix(irr.rgb, irr2.rgb, lift)
+#else
+#define LIT irr.rgb
+#endif
+vec2 rot(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(p.x * c - p.y * s, p.y * c + p.x * s); }
+vec3 warp(vec3 p, float aux) {
+#if defined(R_torso)
+  float k = smoothstep(5.4, 8.6, p.y), lw = 1. - smoothstep(2.5, 6.8, p.y); vec2 q = rot(vec2(p.y - 6.4, p.z), bend.x * k), r = rot(vec2(p.x, q.x), -bend.y * k);
+  return vec3(r.x + lw * (.07 * sin(2.513 * t - .9) + .03 * sin(p.z * 1.3 + t * 5.)) * bend.w, 6.4 + r.y + bend.z * k, q.y + lw * (.04 * sin(3.696 * t - .8 + p.x) * bend.w - .1 * bow));
+#elif defined(R_tail)
+  float a = wag * sin(5.027 * t - 1.5 * aux) * aux; vec3 b = vec3(${J.tail[0].map(v => v.toFixed(3))}), d = p - b; return b + vec3(rot(d.xy, a), d.z + .5 * a);
+#elif defined(R_head)
+  return p - vec3(0., 1., .25) * aux * jaw * ${J.jaw.toFixed(5)};
+#else
+  return p;
+#endif
+}`;
+const LOOK = `
+vec3 sky(vec3 d, float r) {
+  float e = clamp((d.y * (1. - .5 * r) + .35) / 1.1, 0., 1.);
+  vec3 c = mix(vec3(.515,.597,.775), vec3(.761,.672,.672), smoothstep(0., .27, e)); c = mix(c, vec3(1.,.672,.262), clamp((e - .27) / .09, 0., 1.)); c = mix(c, vec3(.956,.392,.138), clamp((e - .36) / .14, 0., 1.)); c = mix(c, vec3(.515,.287,.413), clamp((e - .5) / .22, 0., 1.));
+  return .85 * mix(c, vec3(.162,.216,.445), clamp((e - .72) / .28, 0., 1.));
+}
+vec3 lamp(vec3 d, vec3 l, float r2, vec3 c, float a) { float s = r2 + a * a * a * a * .9 + .0004; return c * r2 / s * exp(-max(0., 2. - 2. * dot(d, l)) / s); }
+const vec3 L1 = vec3(-.457,.457,.762), L2 = vec3(.873,-.134,.470), L3 = vec3(-.449,.321,-.834), L4 = vec3(.620,.207,-.758);
+vec3 env(vec3 d, float r) { return sky(d, r) + lamp(d, L1, .0296, vec3(30., 24.2, 17.3), r) + lamp(d, L2, .116, vec3(2.27, 2.6, 3.93), r) + lamp(d, L3, .033, vec3(45.8, 22.5, 7.1), r) + lamp(d, L4, .0378, vec3(22.9, 14., 8.), r); }
+// Blender の AgX (Medium High Contrast) に合わせた色の仕上げ
+void show(vec3 c) {
+  c = mat3(.6274,.0691,.0164, .3293,.9195,.0880, .0433,.0113,.8956) * c; c = mat3(.856627,.137319,.111898, .095121,.761242,.076799, .048252,.101439,.811302) * c;
+  c = clamp((log2(max(c, 1e-10)) + 12.47393) / 16.5, 0., 1.); c = clamp(.6 + (c - .6) * 1.25, 0., 1.); vec3 x = c * c, y = x * x;
+  c = pow(max(15.5 * y * x - 40.14 * y * c + 31.96 * y - 6.868 * x * c + .4298 * x + .1191 * c - .00232, 0.), vec3(1.15)); c = mix(vec3(dot(c, vec3(.2126, .7152, .0722))), c, .9);
+  c = mat3(1.1271,-.14133,-.14133, -.110607,1.157824,-.110607, -.016494,-.016494,1.251936) * c; c = pow(max(c, 0.), vec3(2.2)); c = clamp(mat3(1.6605,-.1246,-.0182, -.5876,1.1329,-.1006, -.0728,-.0083,1.1187) * c, 0., 1.);
+  gl_FragColor = vec4(mix(c * 12.92, 1.055 * pow(max(c, 1e-6), vec3(1. / 2.4)) - .055, step(.0031308, c)), 1.); }`;
+const IRR = `#define IM ${J.irr.toFixed(5)}\n`;
+const mats = {}, both = new Set(['kimono', 'haori', 'sleeve', 'skin', 'pink', 'obi', 'maw', 'bamboo', 'straw', 'snow', 'tabi']);
+function material(name, rig) {
+  const key = name + rig; if (mats[key]) return mats[key];
+  const p = J.par[name], d = { ['R_' + rig]: 1 }, u = { ...G, base: { value: lin(p.col) } }, f = v => (+v).toFixed(4), cloth = { kimono: [1800, 1800], haori: [1600, 1600], sleeve: [900, 900] }[name];
+  if (cloth) { d.CLOTH = 1; u.tex = { value: TEX[name] }; u.gold = { value: TEX[name + '_gold'] } } else if (name === 'eye') d.EYE = 1; else if (p.attr) d.COL = 1;
+  if (p.bump) d.BUMP = 1; if (p.emit) d.EMIT = 1; if (name === 'skin') d.SKIN = 1;
+  return mats[key] = new THREE.ShaderMaterial({ defines: d, uniforms: u, side: both.has(name) ? THREE.DoubleSide : THREE.FrontSide,
+    vertexShader: COMMON + `
+attribute vec4 pos, nor, irr, irr2, tint; varying vec3 vN, vW, vI, vC, vR; varying vec2 vU;
+void main() { vec3 p = pos.xyz * Q; vR = p; p = warp(p, pos.w); vec3 n = nor.xyz;
+#ifdef R_torso
+  n.yz = rot(n.yz, bend.x * smoothstep(5.4, 8.6, pos.y * Q));
+#endif
+  vN = mat3(modelMatrix) * n; vI = LIT; vU = uv; vC = tint.rgb; vec4 w = modelMatrix * vec4(p, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: IRR + LOOK + `
+uniform vec3 base; uniform sampler2D tex, gold; varying vec3 vN, vW, vI, vC, vR; varying vec2 vU;
+float h3(vec3 p) { p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float ns(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f); return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y), mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + 1.), f.x), f.y), f.z); }
+vec3 toLin(vec3 c) { return pow(c, vec3(2.2)); }
+void main() {
+  vec3 N = normalize(vN), E = normalize(cameraPosition - vW), I = vI * vI * IM, C = base; float R = ${f(p.rough)}, M = ${f(p.metal)}, S = ${f(p.spec * .08)}, back = 0.;
+  if (!gl_FrontFacing) { N = -N; back = 1.; }
+#ifdef COL
+  C = toLin(vC);
+#endif
+#ifdef SKIN
+  C *= .62;
+#endif
+#ifdef CLOTH
+  vec3 k = texture2D(tex, vU).rgb; float g = texture2D(gold, vU).r; C = mix(k, vec3(.807,.479,.117), .35 * g); M = .8 * g * (1. - back); R = mix(.82, .36, g); C = mix(C, vec3(.005,.009,.034), back);
+  vec2 wq = vU * vec2(${cloth?.[0] ?? 1}., ${cloth?.[1] ?? 1}.); float wf = 1. - smoothstep(.5, 2.2, max(fwidth(wq.x), fwidth(wq.y))); float wv = 1. + .3 * wf * sin(wq.x) * sin(wq.y); I *= wv;
+#endif
+  float lit = 1.;
+#ifdef BUMP
+  { float sc = ${f(p.bump?.[0] ?? 1)}, px = length(fwidth(vR)) * sc, am = ${f(p.bump?.[1] ?? 0)} * (1. - smoothstep(.35, 1.3, px)); vec3 q = vR * sc; float e = .35, o = ns(q); vec3 gr = vec3(ns(q + vec3(e,0,0)) - o, ns(q + vec3(0,e,0)) - o, ns(q + vec3(0,0,e)) - o) / e; gr -= N * dot(gr, N); vec3 n2 = normalize(N - gr * am * .9);
+    lit = clamp((.75 + .6 * dot(n2, L1)) / (.75 + .6 * dot(N, L1)), .4, 1.7) * (1. + (o - .5) * am * .5); N = n2; }
+#endif
+#ifdef EYE
+  vec2 q = (vU - .5) * 2.6; float r = length(q * vec2(.84, .72)), aa = max(fwidth(r), .008), k = 1. - smoothstep(.43 - aa, .43 + aa, r), pu = 1. - smoothstep(.315 - aa, .315 + aa, r);
+  vec3 ir = vec3(.0482,.0212,.0103) * (1. + 1.6 * (1. - smoothstep(-.35, .1, q.y))) * (1. - .85 * smoothstep(.36, .42, r)); C = mix(mix(vec3(.956,.930,.888), ir, k), vec3(.0018), pu);
+#endif
+  float nv = clamp(dot(N, E), 0., 1.), occ = clamp(dot(I, vec3(.3333)) * 1.5 + .04, 0., 1.);
+  vec3 F0 = mix(vec3(S), C, M), F = F0 + (max(vec3(1. - R), F0) - F0) * pow(1. - nv, 5.), D = I * lit * mix(1., .4, back);
+  vec3 c = C * D * (1. - M) + env(reflect(-E, N), R) * F * mix(occ, max(occ, .3), M) * (1. - back);
+  c += I * ${f(p.sheen * .04)} * pow(1. - nv, 3.) + C * I * ${f(p.sss * .25)};
+#ifdef EMIT
+  c = base * 2.2;
+#endif
+  ${p.coat ? `c += env(reflect(-E, N), .12) * ${f(p.coat)} * (.04 + .96 * pow(1. - nv, 5.)) * occ;` : ''}
+  show(c);
+}` });
+}
+// 毛: 1本 = 根元・中ほど・先を通る曲線にそった、いつもカメラを向く細い帯
+const blade = [], bi = [], SEG = [0, .34, .68]; SEG.forEach(v => blade.push(-1, v, 0, 1, v, 0)); blade.push(0, 1, 0);
+bi.push(0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4, 4, 5, 6);
+const furMat = rig => new THREE.ShaderMaterial({ defines: { ['R_' + rig]: 1 }, uniforms: G, side: THREE.DoubleSide,
+  vertexShader: COMMON + `
+attribute vec4 a, b, c, tint, irr, irr2; attribute vec3 off; uniform float px, thick; varying vec3 vC, vI, vT, vW; varying vec2 vS;
+void main() { float s = position.y, e = 1. - s; vec3 A = a.xyz * Q + off, M = b.xyz * Q + off, Z = c.xyz * Q + off, p = warp(A * e * e + M * 2. * e * s + Z * s * s, a.w), T = mat3(modelMatrix) * ((M - A) * e + (Z - M) * s + 1e-5);
+  vec4 w = modelMatrix * vec4(p, 1.); vec3 D = cameraPosition - w.xyz; float r = max(b.w * .32767 * thick * (1. - .55 * s * s), length(D) * px * .55); w.xyz += normalize(cross(T, D)) * r * position.x;
+  vC = pow(tint.rgb, vec3(2.2)); vec3 li = LIT; vI = li * li; vT = normalize(T); vS = vec2(s, tint.a); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: IRR + LOOK + `
+varying vec3 vC, vI, vT, vW; varying vec2 vS;
+vec3 kk(vec3 E, vec3 L, vec3 c) { float h = dot(vT, normalize(L + E)); return c * pow(max(0., 1. - h * h), 24.); }
+void main() { vec3 E = normalize(cameraPosition - vW), I = vI * IM, T = vT; float o = clamp(dot(I, vec3(.3333)) * 1.4, 0., 1.);
+  vec3 c = vC * (I + .03) * mix(1., mix(.5, 1.22, vS.x), vS.y); c += o * o * mix(.3, 1., vS.x) * (.035 * kk(E, L1, vec3(2.8, 2.3, 1.6)) + .025 * kk(E, L2, vec3(.83, .95, 1.43)) + .02 * kk(E, L3, vec3(4.7, 2.3, .73)));
+  show(c); }` });
+
+// ---------- 組み立て（動く部分ごとに回転の中心を持たせる） ----------
+const PIV = 6.4, HP = 11.2, HC = 12.35, node = (pv, par, pp) => { const g = new THREE.Group(), k = new THREE.Group(); g.position.copy(pv).sub(pp); k.position.copy(pv).negate(); g.add(k); par.add(g); g.k = k; return g };
+const O = V(0, 0, 0), world = new THREE.Group(); scene.add(world); world.k = world;
+const cp = V(0, PIV, 0), chest = node(cp, world, O), hp = V(0, HP, 0), head = node(hp, chest, cp);
+const ears = [-1, 1].map(s => node(V(s * 1.7, HC + 1.2, 0), head, hp)), arms = [-1, 1].map(s => node(V(s * 1.72, 9.2, 0), chest, cp));
+const rigs = { static: world, torso: world, tail: world, head, lidL: head, lidR: head, earL: ears[0], earR: ears[1], armL: arms[0], armR: arms[1] };
+const put = (rig, g, m) => { const o = new THREE.Mesh(g, m); o.frustumCulled = false; rigs[rig].k.add(o); return o };
+for (const m of J.mesh) {
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', att(Int16Array, m.pos, 4)); // three が点の数を知るため
+  const p = arr(Int16Array, m.pos), P = new Float32Array(p.length); for (let i = 0; i < p.length; i++) P[i] = i % 4 === 3 ? p[i] / 32767 : p[i];
+  g.setAttribute('pos', new THREE.BufferAttribute(P, 4)); g.deleteAttribute('position'); g.setAttribute('nor', att(Int8Array, m.nor, 4, true)); g.setAttribute('irr', att(Uint8Array, m.irr, 4, true));
+  if (m.irr2) g.setAttribute('irr2', att(Uint8Array, m.irr2, 4, true)); if (m.uv) g.setAttribute('uv', att(Uint16Array, m.uv, 2, true)); if (m.col) g.setAttribute('tint', att(Uint8Array, m.col, 4, true)); g.setIndex(att(m.wide ? Uint32Array : Uint16Array, m.idx, 1)); put(m.rig, g, material(m.mat, m.rig));
+}
+const dyn = J.dyn.map(d => {
+  const g = new THREE.BufferGeometry(), S = d.shapes.map(([p, n]) => [arr(Int16Array, p), arr(Int8Array, n)]), P = new THREE.BufferAttribute(new Float32Array(d.n * 4), 4), N = new THREE.BufferAttribute(new Float32Array(d.n * 4), 4);
+  g.setAttribute('pos', P); g.setAttribute('nor', N); g.setAttribute('irr', att(Uint8Array, d.irr, 4, true)); if (d.col) g.setAttribute('tint', att(Uint8Array, d.col, 4, true)); g.setIndex(att(Uint16Array, d.idx, 1));
+  const mesh = put('head', g, material(d.mat, 'lid')); mesh.material.side = THREE.DoubleSide; return { ...d, S, P, N, mesh };
+});
+const blend = (d, w) => { for (const [A, k] of [[d.P, 0], [d.N, 1]]) { const o = A.array; o.fill(0); for (const [i, f] of w) if (f) { const s = d.S[i][k]; for (let j = 0; j < o.length; j++) if (j % 4 < 3) o[j] += s[j] * f } A.needsUpdate = true } };
+const furs = J.fur.map(f => {
+  const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(blade), 3)); g.setIndex(bi); g.instanceCount = f.n;
+  const four = r => { const p = arr(Int16Array, r), P = new Float32Array(p.length); for (let i = 0; i < p.length; i++) P[i] = i % 4 === 3 ? p[i] / 32767 : p[i]; return new THREE.InstancedBufferAttribute(P, 4) };
+  for (const k of 'abc') g.setAttribute(k, four(f[k])); g.setAttribute('tint', ins(Uint8Array, f.col, 4, true)); g.setAttribute('irr', ins(Uint8Array, f.irr, 4, true));
+  if (f.irr2) g.setAttribute('irr2', ins(Uint8Array, f.irr2, 4, true));
+  const o = new THREE.InstancedBufferAttribute(new Float32Array(f.lid ? f.n * 3 : 3), 3, false, f.lid ? 1 : 1e7); g.setAttribute('off', o); put(f.rig, g, furMat(f.rig));
+  const s = f.rig === 'lidR'; return { g, n: f.n, off: o, lid: f.lid && arr(Uint16Array, f.lid), lids: dyn.filter(d => d.kind === 'lid' && d.mat === 'skin').slice(s ? 2 : 0, s ? 4 : 2) };
+});
+let lastLid = '', lastMouth = -1;
+function eyes(b, h) { // b=閉じ具合 h=にっこり
+  const key = b.toFixed(2) + h.toFixed(2); if (key === lastLid) return; lastLid = key; const x = b * 4, i = min(3, x | 0), f = x - i, at = i => i ? i + 4 : 0, w = [[i, (1 - f) * (1 - h)], [i + 1, f * (1 - h)], [at(i), (1 - f) * h], [i + 5, f * h]];
+  for (const d of dyn) if (d.kind === 'lid') { if (d.name.startsWith('glint')) d.mesh.visible = b < .45; if (d.name.startsWith('linerL')) d.mesh.visible = b < .6; blend(d, w) }
+  for (const f of furs) if (f.lid) { const o = f.off.array, q = 1 / J.q; for (let j = 0; j < f.n; j++) { const d = f.lids[f.lid[j * 2]], v = f.lid[j * 2 + 1] * 4, r = d.S[0][0], p = d.P.array; for (let k = 0; k < 3; k++) o[j * 3 + k] = (p[v + k] - r[v + k]) * q } f.off.needsUpdate = true }
+}
+function mouth(o) {
+  o = o < .03 ? 0 : o; if (abs(o - lastMouth) < .004) return; lastMouth = o; G.jaw.value = o;
+  const w = o < .45 ? [[0, (.45 - o) / .42], [1, (o - .03) / .42]] : [[1, (1 - o) / .55], [2, (o - .45) / .55]];
+  for (const d of dyn) if (d.kind === 'mouth') { d.mesh.visible = o > (d.mat === 'tooth' || d.mat === 'tongue' ? .16 : .02); if (d.mesh.visible) blend(d, w) }
+}
+// 空と雪
+const dome = new THREE.Mesh(new THREE.SphereGeometry(120, 32, 24), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, vertexShader: 'varying vec3 d; void main() { d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }', fragmentShader: IRR + LOOK + 'varying vec3 d; void main() { show(sky(normalize(d), 0.)); }' })); dome.renderOrder = -1; scene.add(dome);
+const NS = 220, sp = new Float32Array(NS * 3).map((_, i) => i % 3 === 1 ? Math.random() * 20 : (Math.random() - .5) * 26);
+for (let i = 0; i < NS; i++) if (Math.hypot(sp[i * 3], sp[i * 3 + 2]) < 5) { sp[i * 3] += 9 }
+const dot = document.createElement('canvas'); dot.width = dot.height = 32; { const c = dot.getContext('2d'); c.fillStyle = '#fff'; c.arc(16, 16, 14, 0, 7); c.fill() }
+const snow = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(sp, 3)), new THREE.PointsMaterial({ color: 0xfff4f0, size: .15, transparent: true, opacity: .9, depthWrite: false, toneMapped: false, map: new THREE.CanvasTexture(dot) })); snow.frustumCulled = false; scene.add(snow);
+
+// ---------- 操作 ----------
+const orb = new OrbitControls(cam, gl.domElement); orb.enablePan = false; orb.enableDamping = true; orb.minPolarAngle = .35; orb.maxPolarAngle = 1.62; orb.autoRotateSpeed = 1.6; orb.target.set(0, 7.5, 0);
+let turn = null, ratio = min(devicePixelRatio, 2);
+function fit() {
+  const w = innerWidth, h = innerHeight; gl.setPixelRatio(ratio); gl.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); G.px.value = 2 * Math.tan(cam.fov * PI / 360) / (h * ratio);
+  const t = Math.tan(cam.fov * PI / 360), d = max(10.6 / t, 6.4 / t / cam.aspect) + 2, dir = cam.position.clone().sub(orb.target);
+  if (dir.length() < .1 || !fit.done) dir.set(-.32, .1, 1); fit.done = 1; cam.position.copy(orb.target).addScaledVector(dir.normalize(), d); orb.minDistance = d * .28; orb.maxDistance = d * 1.4;
+}
+fit(); addEventListener('resize', fit);
+const spin = on => { orb.autoRotate = on; $('spin').setAttribute('aria-pressed', on) }; spin(!still);
+$('spin').onclick = () => { turn = null; spin(!orb.autoRotate) };
+gl.domElement.addEventListener('pointerdown', () => { turn = null; spin(false) });
+document.querySelectorAll('[data-a]').forEach(b => b.onclick = () => { spin(false); turn = +b.dataset.a });
+const goFront = () => { spin(false); turn = -.12 };
+
+const MORA = [[0.15,0.241,1.0,1.0,"あ"],[0.327,0.389,0.62,1.05,"け"],[0.433,0.514,1.0,1.0,"ま"],[0.584,0.634,0.28,1.05,"し"],[0.662,0.731,0.62,1.05,"て"],[0.731,0.808,0.75,0.62,"お"],[0.869,0.923,0.62,1.05,"め"],[0.959,1.02,0.62,1.05,"で"],[1.11,1.197,0.75,0.62,"と"],[1.197,1.356,0.4,0.5,"う"]];
+$('cap').innerHTML = MORA.map(m => `<span>${m[4]}</span>`).join(''); const letters = [...$('cap').children];
+const clock = new THREE.Clock(); let T = 0, talk = 99, wav = 99; const voice = $('voice');
+$('greet').onclick = () => { goFront(); talk = 0; wav = 99; voice.currentTime = 0; voice.play().catch(() => {}) };
+$('wave').onclick = () => { goFront(); wav = 0 };
+
+// 重い端末では毛の本数と解像度を下げる
+let level = 0, slow = 0, seen = 0;
+function pace(raw) { if (raw > .25 || ++seen < 20) return; slow += (raw - slow) * .05; if (seen > 70 && slow > .030 && level < 3) { level++; seen = 0; slow = 0; const k = [1, .6, .4, .25][level]; ratio = min(devicePixelRatio, [2, 1.5, 1.25, 1][level]); for (const f of furs) f.g.instanceCount = max(1, f.n * k | 0); G.thick.value = k ** -.45; const p = cam.position.clone(); fit(); cam.position.copy(p) } }
+
+// ---------- 動き ----------
+function tick() {
+  const raw = clock.getDelta(), dt = min(.05, raw); pace(raw); T += dt; talk += dt; wav += dt;
+  if (talk < 2 && !voice.paused && voice.currentTime > 0) talk = voice.currentTime; // 音に口を合わせる
+  let open = 0; for (const [a, b, o] of MORA) open = max(open, o * bump(talk, a - .05, a + .03, b - .03, b + .05));
+  const m = still ? 0 : 1, bow = bump(talk, 1.5, 1.95, 2.35, 2.95), sp1 = bump(talk, .1, .25, 1.3, 1.5), wv = bump(wav, 0, .35, 2.2, 2.7), blink = T % 3.7, nod = open * sp1;
+  const smile = max(bump(talk, 1.4, 1.62, 2.8, 3.05), bump(wav, 0, .2, 2.35, 2.6)); eyes(max(smile, bump(blink, 3.3, 3.38, 3.4, 3.52) * m), smile > 0 ? 1 : 0); mouth(max(open, .5 * bump(wav, .1, .3, 2.2, 2.5)));
+  const th = .4 * bow + m * .012 * sin(T * 3.7) - .02 * nod, ph = m * .022 * sin(2.513 * T) * (1 - bow), br = m * .035 * sin(3.696 * T) + .05 * nod;
+  G.t.value = T; G.bend.value.set(th, ph, br, m); G.bow.value = bow; G.lift.value = wv; G.wag.value = m * (.2 + .1 * max(sp1, wv));
+  chest.rotation.set(th, 0, -ph); chest.position.y = PIV + br;
+  head.rotation.set(.1 * bow - .07 * nod + m * .02 * sin(T * 2.1), m * .05 * sin(T * 1.4), -.035 - m * .05 * sin(2.513 * T + .5) * (1 - bow) - .05 * sp1 * sin(7.57 * talk) - .07 * wv);
+  const ear = m * (bump(T % 5, 1, 1.06, 1.08, 1.16) + bump(T % 5, 1.18, 1.24, 1.26, 1.36)); ears.forEach((e, i) => e.rotation.z = (i ? 1 : -1) * .2 * ear);
+  arms.forEach((a, i) => { const s = i ? 1 : -1; a.rotation.set(-.25 * bow - .1 * nod, 0, s * (.33 + m * .03 * sin(3.696 * T) + .13 * nod - .12 * bow)); if (i) a.rotation.z += wv * (1.95 + .28 * sin(wav * 11)) });
+  if (m) { for (let i = 0; i < NS; i++) { sp[i * 3 + 1] -= dt * (.8 + i % 5 * .18); sp[i * 3] += dt * .3 * sin(T + i); if (sp[i * 3 + 1] < 0) sp[i * 3 + 1] = 20 } snow.geometry.attributes.position.needsUpdate = true }
+  letters.forEach((l, i) => l.classList.toggle('off', talk < MORA[i][0]));
+  if (turn !== null) { const o = cam.position.clone().sub(orb.target), s = new THREE.Spherical().setFromVector3(o); let k = (turn - s.theta) % (2 * PI); if (k > PI) k -= 2 * PI; if (k < -PI) k += 2 * PI; s.theta += k * (1 - exp(-dt * 6)); s.phi += (1.48 - s.phi) * (1 - exp(-dt * 6)); cam.position.setFromSpherical(s).add(orb.target); if (abs(k) < .003) turn = null }
+  orb.update(dt); gl.render(scene, cam); if (gl.domElement.style.visibility) { gl.domElement.style.visibility = ''; $('msg').remove() }
+}
+gl.setAnimationLoop(tick);
+</script></body></html>
