@@ -20,6 +20,10 @@ def rot(d, k, a):
     c, s = cos(a), sin(a); x, y, z = d; kx, ky, kz = k; q = (kx * x + ky * y + kz * z) * (1 - c); return x * c + (ky * z - kz * y) * s + kx * q, y * c + (kz * x - kx * z) * s + ky * q, z * c + (kx * y - ky * x) * s + kz * q
 def pose(P, R, F):
     """P: 点(N,3)  R: その点が付いている根元(N,3)"""
+    if F['M'] > .001 or F['E'] > .001:      # 笑顔とあご。口のまわりの点だけ
+        dx, dz = R[:, 0], R[:, 2] - 1.95; sx = dx * .8525 - dz * .5227; zz = dx * .5227 + dz * .8525; m = np.nonzero((zz > .7) & (R[:, 1] > 2.9) & (R[:, 1] < 4.2))[0]; X, ry, zz, q = np.abs(sx[m]), R[m, 1], zz[m], P[m].astype(f4); f = s_(.75, 1.05, zz); si = V(.8525, 0, -.5227)
+        c = s_(.07, .3, X) * s_(.62, .42, X) * exp(-((ry - 3.42) / .13) ** 2) * f; k = exp(-((X - .5) / .2) ** 2 - ((ry - 3.52) / .16) ** 2) * f; q[:, 1] += F['M'] * (.15 * c + .05 * k); q += si * (F['M'] * np.sign(sx[m]) * (.05 * c + .04 * k))[:, None]
+        k = s_(3.43, 3.38, ry) * s_(2.95, 3.1, ry) * s_(1., 1.3, zz) * s_(.5, .34, X); o = V(.523, 3.38, 2.8); q = o + np.stack(rot(tuple((q - o).T), si, F['E'] * k), 1); P = P.copy(); P[m] = q
     x, y, z = (P[:, i].astype(f4) for i in range(3)); rx, ry, rz = R.T; g = V(*F['G']); j = np.array(ST['J'], f4); wx, wy, wz, ww = F['W']; C = F['C']; fb = s_(-.9, .9, z); side = cos(ww - mix(5.34, 6.35, fb)) * wz
     lo = ry < 3.1; m = np.nonzero(lo)[0]; X, Y, Z, a, b, c = x[m], y[m], z[m], rx[m], ry[m], rz[m]; fr = c > 0; i = np.where(a > 0, 1, 0) + np.where(fr, 0, 2); G_, Q = g[i], j[i]; hi = s_(1.5, 2.3, b)
     k = s_(.02, mix(.16, .75, hi), np.abs(a)) * np.where(fr, s_(.1, .6, c) * mix(1., s_(2.3, 1.8, c), s_(1.3, 1.7, b)), s_(0, -.4, c) * s_(-2.5, -2.15, c)); X = X - np.sign(a) * .18 * wz * k * s_(1.6, .4, b)
@@ -82,6 +86,16 @@ def main():
         o = newmesh('flower', np.tile(G_, (n, 1)), (I[None] + np.arange(n)[:, None, None] * k).reshape(-1, 3), M['flower'], np.tile(c.clip(0, 1), (n, 1))); fl.append((o, G_, K, np.array(q['root'], f4).reshape(-1, 4), np.array(q['bend'], f4).reshape(-1, 4)))
     b = bmesh.new(); bmesh.ops.create_icosphere(b, subdivisions=2, radius=1); sv = np.array([v.co[:] for v in b.verts], f4); sf = np.array([[v.index for v in f.verts] for f in b.faces]); b.free(); sp = np.array(ST['snow'], f4).reshape(-1, 3); ns_ = len(sp); snow = newmesh('snow', np.tile(sv, (ns_, 1)), (sf[None] + np.arange(ns_)[:, None, None] * len(sv)).reshape(-1, 3), M['snow'], np.ones((ns_ * len(sv), 3))); snow.visible_shadow = False
     ec = np.array(ST['eyeC'], f4); er = ST['eyeR']
+    # さつまいも、口もとのかけら、笑った口。形と色は viewer.html と同じ式
+    for k, r in (('imo', .5), ('grin', .35)): M[k] = mat(k, attr=True, rough=r, spec=.4)
+    def grid(U_, V_): i = np.arange(U_)[None] + np.arange(V_)[:, None] * (U_ + 1); i = i.ravel(); return np.concatenate([np.stack([i, i + 1, i + U_ + 1], 1), np.stack([i + 1, i + U_ + 2, i + U_ + 1], 1)])
+    U_, V_ = 72, 300; ia, js = np.meshgrid(np.arange(U_ + 1) / U_ * 2 * pi, np.arange(V_ + 1) / V_); ia, js = ia.ravel(), js.ravel(); imo = newmesh('imo', np.zeros((len(ia), 3)), grid(U_, V_), M['imo'], np.ones((len(ia), 3)))
+    def tone(q, f): a = sin(q[:, 0] * 37 + 3 * sin(q[:, 1] * 9)) * sin(q[:, 1] * 31 + q[:, 2] * 23); b = sin(q[:, 0] * 95 + q[:, 1] * 60) * sin(q[:, 2] * 88 - q[:, 0] * 40); return mix(mix(V(.24, .022, .05), V(.17, .016, .04), (.5 + .5 * a)[:, None]) * (1 + .2 * b)[:, None], mix(V(.86, .45, .045), V(.92, .60, .11), (.5 + .35 * a + .15 * b)[:, None]), f[:, None])
+    def potato(cut):
+        rad = lambda s: .29 * np.maximum(0, sin(pi * np.clip(s, 0, 1))) ** .8 * (1 + .07 * sin(s * 8 + 1)); c = np.full(len(ia), 2.) if cut >= 1 else cut + .022 * sin(ia * 3 + cut * 20) + .012 * sin(ia * 7 + 2); e = js - c; k = np.clip(e / .09, 0, 1); q = np.minimum(js, c); r = rad(q) * (1 - k); x = q - .05 * k * (1 + .5 * sin(ia * 4 + k * 9)); p = np.stack([x * 1.3, cos(ia) * r + .07 * sin(pi * x), sin(ia) * r], 1); return p, tone(p, s_(0, .012, e))
+    b = bmesh.new(); bmesh.ops.create_icosphere(b, subdivisions=5, radius=1); g_ = np.array([v.co[:] for v in b.verts]); gf = np.array([[v.index for v in f.verts] for f in b.faces]); b.free(); r = 1 + .14 * sin(g_[:, 0] * 5 + 1) * sin(g_[:, 1] * 4) + .1 * sin(g_[:, 2] * 7); g_ = (g_ * r[:, None] * V(1, .72, .8)).astype(f4); piece = newmesh('piece', g_, gf, M['imo'], tone(g_ * .3, s_(0, .012, .45 - g_[:, 1])))
+    n_, m_ = 80, 30; gu, gv = np.meshgrid(np.arange(n_ + 1) / n_ * 2 - 1, np.arange(m_ + 1) / m_); gu, gv = gu.ravel(), gv.ravel(); au = np.abs(gu); GP = np.stack([gu * .25, 3.415 + .1 * au ** 1.7, np.interp(au * .25, [0, .04, .16, .29], [3.72, 3.7, 3.52, 3.28])], 1).astype(f4)
+    tg = s_(0, .12, gv - .5 - 1.5 * gu * gu) * (1 - .45 * s_(.07, 0, au) * s_(1, .6, gv)); gc = mix(np.tile(V(.07, .008, .01), (len(gu), 1)), V(.5, .12, .115) * (.75 + .5 * gv)[:, None], tg[:, None]); gc = mix(V(.006, .006, .006), gc, (s_(.02, .12, np.minimum(gv, 1 - gv)) * s_(1, .86, au))[:, None]); grin = newmesh('grin', GP, grid(n_, m_), M['grin'], gc.clip(0, 1))
     # 光は model.py と同じ。背景だけ、カメラから直接見える所をページの夏・冬の色にする
     sky([(0, (120, 112, 96)), (.32, (232, 224, 204)), (.6, (198, 212, 214)), (1, (132, 164, 190))], .85); lamp((-3, 10, 11), (0, 2.4, .5), 5, 2300, (255, 240, 216)); lamp((11, 5, 5), (0, 2.4, 0), 6, 800, (222, 232, 255)); lamp((-5, 9, -11), (0, 2.8, 0), 4, 1700, (255, 226, 180))
     for o in bpy.data.objects:
@@ -100,8 +114,16 @@ def main():
                     d = np.hypot((P[:, 0] - px) / .2, (P[:, 2] - pz + F['S']) / .27); r[:, 1] -= N * .1 * s_(1.1, .5, d); wc = wc * (1 - V(.55, .46, .33) * s_(1, .5, d)[:, None] + .06 * (s_(1.5, 1.15, d) * s_(.95, 1.1, d))[:, None])
                 put(o, r); paint(o, mix(c, wc, sn[:, None])); o.data.attributes['at'].data.foreach_set('vector', W(P + V(0, 0, F['S'])).astype(f4).ravel()); bm.inputs['Strength'].default_value = mix(.8, .2, N); continue
             p = app(MT(F, rig), P + Nn * .205 * puff(P, N)[:, None]); put(o, pose(p, p, F))
-            if m == 'glint': o.hide_render = F['L'] > .3
-            if m == 'eye': e = np.where((np.linalg.norm(P - ec[0], axis=1) < np.linalg.norm(P - ec[1], axis=1))[:, None], ec[0], ec[1]); lid = (P[:, 1] - e[:, 1]) / er > mix(1.05, -.85, F['L']); paint(o, np.where(lid[:, None], V(.012, .009, .008), c)); k = s_(.3, .7, F['L']); coat.default_value = 1 - k; rough.default_value = .05 + .9 * k; spec.default_value = .5 * (1 - k)
+            if m == 'ink' and F['M'] > .35: e = np.where((np.linalg.norm(P - ec[0], axis=1) < np.linalg.norm(P - ec[1], axis=1))[:, None], ec[0], ec[1]); near = np.linalg.norm(P - e, axis=1) < .17; q = np.where(near[:, None], e, P); p = app(MT(F, rig), q + Nn * (.205 * puff(P, N) * ~near)[:, None]); put(o, pose(p, p, F))      # 笑って閉じた目には丸いふちを出さない
+            if m == 'ink' and F['M'] > .02:      # 口が開いたら、閉じた口の線は奥へ引っこめる
+                dx, dz = P[:, 0], P[:, 2] - 1.95; X = np.abs(dx * .8525 - dz * .5227); k = (X < .16) & (P[:, 1] > 3.3) & (P[:, 1] < 3.455) & (dx * .5227 + dz * .8525 > 1.4)
+                q = pose(p, p, F); q[k] -= V(.5227, 0, .8525) * (.25 * min(1, F['M'] * 4)); put(o, q)
+            if m == 'glint': o.hide_render = bool(F['L'] > .3 or F['M'] > .2)
+            if m == 'eye': e = np.where((np.linalg.norm(P - ec[0], axis=1) < np.linalg.norm(P - ec[1], axis=1))[:, None], ec[0], ec[1]); lid = (P[:, 1] - e[:, 1]) / er > mix(1.05, -.85, F['L']); cc = np.where(lid[:, None], V(.012, .009, .008), c); k = max(s_(.3, .7, F['L']), s_(.1, .5, F['M']))
+            if m == 'eye' and F['M'] > .02:      # 笑うと、まぶたが ⌒ に閉じる
+                qx = ((P[:, 0] - e[:, 0]) * .8525 - (P[:, 2] - e[:, 2]) * .5227) / er - .42 * np.sign(e[:, 0] * .8525 - (e[:, 2] - 1.95) * .5227); qy = (P[:, 1] - e[:, 1]) / er; d_ = np.abs(qy - .38 + .95 * qx * qx); hc = V(.05, .037, .028) * ((.8 + .4 * ns(P.astype(float) * np.array([60, 22, 60]))) * (.95 + .3 * qy))[:, None]; cc = np.where((d_ > 1.5 * (1 - s_(0, .6, F['M'])))[:, None], mix(hc, V(.003, .003, .003), s_(.26, .15, d_)[:, None]), cc)
+            if m == 'eye': paint(o, cc)
+            if m == 'eye': coat.default_value = 1 - k; rough.default_value = .05 + .9 * k; spec.default_value = .5 * (1 - k)
         for d in fs:
             o = d['o']; a, b, c = d['a'], d['b'], d['c']
             if d['kind'] == 'ground':
@@ -122,6 +144,12 @@ def main():
             if g <= .01: continue
             off, f = slide(root[:, :3], F); f = f * g; b = root[:, :3] + off; h = root[:, 3] * f; a = F['T'] * 1.6 + bend[:, 2]; l = bend[:, :2] + np.stack([sin(a), .7 * cos(a * .8)], 1) * .13; lx = np.stack([l[:, 0], 0 * h, l[:, 1]], 1); top = b + lx * (h * .6)[:, None] + np.stack([0 * h, h, 0 * h], 1); n = norm(lx * 1.3 + V(0, 1, 0)); u = norm(np.cross(n, V(0, 0, 1))); v = np.cross(u, n)
             sy = G_[None, :, 1:2]; stem = b[:, None] * (1 - sy) + top[:, None] * sy + G_[None] * V(1, 0, 1) * (.016 * f)[:, None, None] - lx[:, None] * (h * .25)[:, None, None] * sy * (1 - sy); head = top[:, None] + (u[:, None] * G_[None, :, :1] + n[:, None] * sy + v[:, None] * G_[None, :, 2:]) * (bend[:, 3] * f)[:, None, None]; put(o, np.where((K < .5)[None, :, None], stem, head).reshape(-1, 3))
+        imo.hide_render = not F['imo']; piece.hide_render = not F['piece']; grin.hide_render = bool(F['M'] < .02); MW = lambda q: np.array(q, f4).reshape(4, 4).T
+        if F['imo']: p, c = potato(F['cut']); put(imo, app(MW(F['imo']), p.astype(f4))); paint(imo, c.clip(0, 1))
+        if F['piece']: put(piece, app(MW(F['piece']), g_))
+        if F['M'] >= .02:
+            h = .19 * F['M'] * (1 - gu * gu); p = GP.copy(); p[:, 1] -= (gv - .12) * h; p += norm(np.stack([p[:, 0] * 2.6, 0 * h - .15, 0 * h + 1], 1)) * .085; p[:, 2] -= .35 * gv * h; d = p - V(0, 3.3, 1.95); x, y = d[:, 0] * .99875 + d[:, 1] * .04998, d[:, 1] * .99875 - d[:, 0] * .04998; z = d[:, 2]; p = np.stack([x * .8525 + z * .5227, y + 3.3, z * .8525 - x * .5227 + 1.95], 1).astype(f4)
+            p = app(MT(F, 'body'), p); r = p.copy(); r[:, 1] = 9; put(grin, pose(p, r, F))
         snow.hide_render = bool(N <= .4)
         if N > .4: i = np.arange(ns_); p = sp.copy(); p[:, 1] = np.mod(p[:, 1] - F['T'] * (.55 + .5 * h1(i)), 8) - .15; p[:, 0] += .35 * sin(F['T'] * .7 + i); p[:, 2] += .3 * cos(F['T'] * .6 + i * 1.7); y = p[:, 1]; k = s_(.4, 1, N) * s_(8, 6.8, y) * s_(-.15, .2, y); put(snow, (p[:, None] + sv[None] * ((.018 + .02 * h1(i + 3)) * k)[:, None, None]).reshape(-1, 3))
         lo, hi = mix(BG[0], BG[1], N); e = rp.color_ramp.elements; e[0].color = (*lo, 1); e[1].color = (*hi, 1); c, t = np.array(F['cam']), np.array(F['at']); cam.location = Vector(W(c)); cam.rotation_euler = (Vector(W(t)) - cam.location).to_track_quat('-Z', 'Y').to_euler()
