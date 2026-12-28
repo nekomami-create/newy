@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<title>__TITLE__</title>
+<meta name="claude:search" content="__DESC__">
+<meta name="description" content="__DESC__">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<style>
+:root{color-scheme:light;--ink:#1f3350;--paper:#fff}
+*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;overflow:hidden;color:var(--ink);background:#c9d3dc;font:500 16px/1.5 system-ui,"Yu Gothic",sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
+nav{position:fixed;z-index:1;left:0;right:0;bottom:22px;display:flex;flex-wrap:wrap;justify-content:center;gap:8px;padding:0 12px}
+button{min-height:46px;padding:0 16px;border:2px solid var(--ink);border-radius:23px;background:var(--paper);color:var(--ink);font:700 16px system-ui,"Yu Gothic",sans-serif;cursor:pointer}
+button:focus-visible{outline:3px solid #e07a1f;outline-offset:2px}button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+#coat{position:fixed;z-index:1;top:16px;left:0;right:0;display:flex;justify-content:center}#coat button:first-child{border-radius:23px 0 0 23px;border-right-width:1px}#coat button:last-child{border-radius:0 23px 23px 0;border-left-width:1px}
+@media(max-width:900px){nav i:not(.s){width:100%}}
+@media(max-width:480px){nav{gap:6px;padding:0 8px}nav{gap:5px;padding:0 4px}nav i.s{width:100%}button{padding:0 8px;font-size:15px;white-space:nowrap}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","orbit":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/controls/OrbitControls.js"}}</script>
+</head><body>
+<p id="msg">読み込んでいます… <span id="pc"></span></p>
+<div id="coat" role="group" aria-label="季節"><button data-c="0" aria-pressed="false">夏</button><button data-c="1" aria-pressed="true">冬</button></div>
+<nav><button id="auto" aria-pressed="true">オート</button><button id="spin" aria-pressed="false">回す</button><button data-a=".58" data-f="1">顔</button><button data-a=".12">前</button><button data-a="1.5708">横</button><button data-a="3.1416">後ろ</button><i></i><button id="walk" aria-pressed="false">歩く</button><button id="jump">ジャンプ</button><button id="curl" aria-pressed="false">丸くなる</button><i class="s"></i><button id="shake">ぶるぶる</button><button id="wag">しっぽ</button><button id="cry">鳴く</button></nav>
+<script type="module">
+// 形・毛・光は Blender で作り、model.json(目次) と shape.json(中身。base64) に書き出したもの
+import * as THREE from 'three';
+import { OrbitControls } from 'orbit';
+const $ = i => document.getElementById(i), { sin, cos, PI, exp, max, min, abs, hypot } = Math, still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const f = v => (+v).toFixed(5), v3 = a => `vec3(${a.map(f)})`, lin = c => new THREE.Vector3(...c.map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4));
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(28, 1, .5, 2000); let gl;
+try { gl = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' }) } catch (e) { $('msg').textContent = 'この端末では3D表示（WebGL）が使えないようです。'; throw e }
+gl.domElement.style.visibility = 'hidden'; document.body.prepend(gl.domElement);
+const get = async (u, n = 3) => { try { const r = await fetch(u); if (!r.ok) throw Error(u + ' ' + r.status); return r } catch (e) { if (n < 2) throw e; await new Promise(r => setTimeout(r, 500)); return get(u, n - 1) } };
+const TEX = {}; let J, B;
+try {
+  J = await (await get('model.json')).json(); const rd = (await get('shape.json')).body.getReader(), parts = []; let n = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; $('pc').textContent = min(99, n / J.size * 100 | 0) + '%' }
+  const s = atob(JSON.parse(await new Blob(parts).text()).base64), b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); B = b.buffer;
+  for (const p of Object.values(J.par)) if (p.img) { const t = TEX[p.img] = new THREE.Texture(await createImageBitmap(await (await get(p.img)).blob(), { imageOrientation: 'flipY' })); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.needsUpdate = true }
+} catch (e) { $('msg').textContent = '読み込めませんでした。ページを開き直してみてください。'; throw e }
+const arr = (T, [o, n]) => new T(B, o, n), att = (T, r, k, z = false) => new THREE.BufferAttribute(arr(T, r), k, z), ins = (T, r, k, z = false) => new THREE.InstancedBufferAttribute(arr(T, r), k, z);
+
+// ---------- 色と光（Blender の空・ライト・AgX に合わせる） ----------
+const stops = J.sky.stops, LOOK = `
+#define IM ${f(J.irr)}
+vec3 sky(vec3 d, float r) { float e = clamp((d.y * (1. - .5 * r) + .35) / 1.1, 0., 1.); vec3 c = ${v3(stops[0][1])}; ${stops.slice(1).map((s, i) => `c = mix(c, ${v3(s[1])}, clamp((e - ${f(stops[i][0])}) / ${f(max(1e-3, s[0] - stops[i][0]))}, 0., 1.));`).join(' ')} return ${f(J.sky.k)} * c; }
+vec3 lamp(vec3 d, vec3 l, float r2, vec3 c, float a) { float s = r2 + a * a * a * a * .9 + .0004; return c * r2 / s * exp(-max(0., 2. - 2. * dot(d, l)) / s); }
+const vec3 L1 = ${v3(J.lamps[0].d)};
+vec3 env(vec3 d, float r) { return sky(d, r)${J.lamps.map(l => ` + lamp(d, ${v3(l.d)}, ${f(l.r2)}, ${v3(l.c)}, r)`).join('')}; }
+void show(vec3 c) { c *= ${f(J.expo)};
+  c = mat3(.6274,.0691,.0164, .3293,.9195,.0880, .0433,.0113,.8956) * c; c = mat3(.856627,.137319,.111898, .095121,.761242,.076799, .048252,.101439,.811302) * c;
+  c = clamp((log2(max(c, 1e-10)) + 12.47393) / 16.5, 0., 1.); c = clamp(.6 + (c - .6) * 1.25, 0., 1.); vec3 x = c * c, y = x * x;
+  c = pow(max(15.5 * y * x - 40.14 * y * c + 31.96 * y - 6.868 * x * c + .4298 * x + .1191 * c - .00232, 0.), vec3(1.15)); c = mix(vec3(dot(c, vec3(.2126, .7152, .0722))), c, .95);
+  c = mat3(1.1271,-.14133,-.14133, -.110607,1.157824,-.110607, -.016494,-.016494,1.251936) * c; c = pow(max(c, 0.), vec3(2.2)); c = clamp(mat3(1.6605,-.1246,-.0182, -.5876,1.1329,-.1006, -.0728,-.0083,1.1187) * c, 0., 1.);
+  gl_FragColor = vec4(mix(c * 12.92, 1.055 * pow(max(c, 1e-6), vec3(1. / 2.4)) - .055, step(.0031308, c)), 1.); }`;
+// ---------- 体の動き: 皮と毛の点を、首・息・重心・身ぶるい・前足の順に曲げる ----------
+const STEP = [.28, -.3, -.25, .3], BONE = STEP.map((d, i) => i < 2 ? [[1.3, 2.4], [1.1 + d * .25, 1.55], [1.3 + d, .55]] : [[-1.22, 2.35], [-.87 + d * .3, 1.45], [-1.62 + d, .8]]);      // 左前・右前・左後・右後の [z, y]
+const live = { uG: { value: BONE.map(() => new THREE.Vector3()) }, uJ: { value: BONE.map(b => new THREE.Vector4(b[1][0], b[1][1], b[2][0], b[2][1])) }, uW: { value: new THREE.Vector4() }, uC: { value: 0 }, uN: { value: 1 }, uT: { value: 0 }, prints: { value: Array.from({ length: 20 }, () => new THREE.Vector3(99, 0, 0)) }, uS: { value: 0 }, uF: { value: 0 }, shade: { value: null }, uH: { value: new THREE.Vector3() }, uB: { value: new THREE.Vector4() }, uP: { value: new THREE.Vector2() }, uL: { value: 0 }, eyeC: { value: [new THREE.Vector3(), new THREE.Vector3()] }, eyeR: { value: .11 } };
+const POSE = `uniform vec3 uG[4]; uniform vec4 uJ[4], uW; uniform float uC, uN;
+float puff(vec3 p) {      // 冬毛でふくらむ量。脚先・顔の中心・耳はふくらませない。頭は .55 だけ横を向いた形で焼いてある
+  vec3 d = p - vec3(0., 3.3, 1.95); float x = abs(d.x * .8525 - d.z * .5227), z = d.x * .5227 + d.z * .8525, h = smoothstep(.0, .5, z) * smoothstep(-.75, -.35, d.y);
+  float cheek = .55 * smoothstep(.35, .75, x) * smoothstep(1.15, .7, z) * smoothstep(.62, .3, d.y), body = max(smoothstep(1.05, 1.9, p.y), smoothstep(-2.2, -2.5, p.z)); return uN * mix(body, cheek, h) * smoothstep(1.05, .7, d.y); } uniform vec3 uH; uniform vec4 uB; uniform vec2 uP;
+vec3 rot(vec3 p, vec3 k, float a) { return p * cos(a) + cross(k, p) * sin(a) + k * dot(k, p) * (1. - cos(a)); }
+vec3 hinge(vec3 p, float y, float z, float a) { return vec3(p.x, y + (p.y - y) * cos(a) - (p.z - z) * sin(a), z + (p.y - y) * sin(a) + (p.z - z) * cos(a)); }
+vec3 leg(vec3 p, vec3 r) {      // r = 根元。毛は根元と同じだけ、1本まるごと動く。足首・ひじ(ひざ)・付け根の順に曲げる
+  bool fr = r.z > 0.; int i = (r.x > 0. ? 1 : 0) + (fr ? 0 : 2); vec3 g = uG[i]; vec4 j = uJ[i];
+  float hi = smoothstep(1.5, 2.3, r.y), k = smoothstep(.02, mix(.16, .75, hi), abs(r.x)) * (fr ? smoothstep(.1, .6, r.z) * mix(1., smoothstep(2.3, 1.8, r.z), smoothstep(1.3, 1.7, r.y)) : smoothstep(0., -.4, r.z) * smoothstep(-2.5, -2.15, r.z)); vec3 q = p; q.x -= sign(r.x) * .18 * uW.z * k * smoothstep(1.6, .4, r.y);
+  q = hinge(q, j.w, j.z, g.z * k * smoothstep(j.w + .2, j.w - .16, r.y)); q = hinge(q, j.y, j.x, g.y * k * smoothstep(j.y + .34, j.y - .28, r.y)); return hinge(q, fr ? 2.4 : 2.35, fr ? 1.3 : -1.22, g.x * k * smoothstep(3.1, 1.75, r.y)); }
+vec2 arc(float s, float k) { return vec2(1. - cos(s * k), sin(s * k)) / k; }
+vec3 curl(vec3 p) {      // 背骨を輪に曲げて寝かせる。胴、首の順に曲げ、頭は形をくずさない
+  float k1 = max(.001, uC * .77), k2 = max(.001, uC * 1.12), s = min(p.z, 1.5), n = clamp(p.z - 1.5, 0., 1.), a = s * k1, b = a + n * k2; vec2 c = arc(s, k1), d = arc(n, k2);
+  c += vec2(d.x * cos(a) + d.y * sin(a), d.y * cos(a) - d.x * sin(a)) + max(0., p.z - 2.5) * vec2(sin(b), cos(b));
+  float lim = .92 / mix(k1, k2, smoothstep(1.2, 1.8, p.z) * smoothstep(3.1, 2.5, p.z)), x = p.x < lim * .6 ? p.x : lim * (1. - .4 * exp(-(p.x / lim - .6) / .4)); x = mix(p.x, x, smoothstep(3.3, 2.7, p.z) * smoothstep(0., .5, uC));
+  float y = p.y * (1. - .1 * uC); y = mix(y, .5 * (y + .03 + sqrt((y - .03) * (y - .03) + .03)), smoothstep(0., .4, uC)); c += vec2(x * cos(b) - 1.3 * uC, -x * sin(b)); float f = 1.05 * uC; return vec3(c.x * cos(f) - c.y * sin(f), y, c.x * sin(f) + c.y * cos(f)); }      // 寝顔が正面に来るように、向きを変えながら丸まる
+vec3 pose(vec3 p, vec3 r) {
+  float fb = smoothstep(-.9, .9, p.z), side = cos(uW.w - mix(5.34, 6.35, fb)) * uW.z; p = leg(p, r);
+  float w = smoothstep(-.5, 1., dot(p - vec3(.1, 2.85, 1.7), vec3(0., .6, .8))); vec3 o = vec3(0., 3., 1.75), d = p - o;
+  d = rot(d, vec3(.523, 0., .853), uH.z * w); d = rot(d, vec3(.853, 0., -.523), uH.y * w); d = rot(d, vec3(0., 1., 0.), uH.x * w); float dn = max(0., uH.y - .3) * w; vec3 q = o + d + vec3(.05, -1.15, .3) * dn + vec3(0., -.8, .12) * uW.z * w + vec3(0., -.95, 0.) * uC * w;
+  float f = step(.2, p.z) * smoothstep(1.95, 1., p.y), a = f * (uP.x * smoothstep(.04, .16, p.x) + uP.y * smoothstep(.04, .16, -p.x)); o = vec3(0., 1.75, 1.15); q = o + rot(q - o, vec3(1., 0., 0.), -a * .5); q.y += a * .2;      // 前足を上げる
+  float up = smoothstep(.25, 2.3, p.y); q.xy += (q.xy - vec2(0., 2.65)) * uB.x * exp(-pow((p.z - .3) / 1.5, 2.)) * smoothstep(1.3, 2.1, p.y); q.x += (uB.y + side * mix(.1, .05, fb) * (1. - .7 * w)) * up; q.y += mix(uW.x, uW.y, fb) + side * mix(.11, .06, fb) * q.x * up * (1. - w);
+  o = vec3(0., 2.55, 0.); q = o + rot(q - o, vec3(0., 0., 1.), uB.z * sin(uB.w - p.z * 1.15) * up * (1. + .35 * w)); if (uC > .001) q = curl(q); return q; }
+`;
+// 歩くと草と落ち葉が後ろへ流れ、端で消えて前から出てくる。体の影は元の場所に残す
+const SLIDE = `uniform float uS, uF, uT; uniform vec3 prints[20]; uniform sampler2D shade; vec3 sh(float x, float z) { vec3 c = texture2D(shade, vec2(x / 7.2 + .5, z / 8.4 + .5)).rgb; return c * c; }
+float gy(float x, float z) { return min(.01, .34 * sqrt(max(0., 1. - x * x / 12.25 - z * z / 16.)) - .3); }
+vec3 slide(vec3 c, out vec3 k, out float f) { k = vec3(1.); f = 1.; float z0 = c.z + .05, e = .94 - c.x * c.x / 12.25; if (e - z0 * z0 / 16. <= 0. || c.y < -.32) return vec3(0.);
+  float h = 4. * sqrt(e), z = mod(z0 - uS + h, 2. * h) - h; k = clamp((sh(c.x, z) + .004) / (sh(c.x, z0) + .004), 0., 5.); f = 1. - uF * smoothstep(.94, 1., abs(z) / h); return vec3(0., gy(c.x, z) - gy(c.x, z0), z - z0); }
+`;
+const Q = `#define Q ${(1 / J.q).toFixed(9)}\n`, mats = {};
+function material(name, still) {
+  if (mats[name]) return mats[name]; const p = J.par[name], d = {}; if (!still) d.LIVE = 1; if (name === 'eye') d.EYE = 1; if (name === 'glint') d.GLINT = 1; if (name === 'earth') d.EARTH = 1; if (p.img) d.IMG = 1; else if (p.attr) d.COL = 1; if (p.bump) d.BUMP = 1;
+  return mats[name] = new THREE.ShaderMaterial({ defines: d, uniforms: { ...live, base: { value: lin(p.col) }, tex: { value: TEX[p.img] ?? null } }, side: p.both ? THREE.DoubleSide : THREE.FrontSide,
+    vertexShader: Q + POSE + SLIDE + `attribute vec4 pos, nor, irr, tint; varying vec3 vN, vW, vI, vC, vR; varying vec2 vU;
+void main() { vR = pos.xyz * Q; vN = mat3(modelMatrix) * nor.xyz; vI = irr.rgb; vU = uv; vC = tint.rgb; vec3 r0 = vR;
+#ifdef LIVE
+  r0 += normalize(nor.xyz) * .205 * puff(vR);
+#endif
+#ifdef EARTH
+  r0.y += uN * .1 * smoothstep(-.33, -.1, vR.y); for (int i = 0; i < 20; i++) r0.y -= uN * .1 * smoothstep(1.1, .5, length((vR.xz - vec2(prints[i].x, prints[i].y - uS)) / vec2(.2, .27)));
+#endif
+  vec4 w = modelMatrix * vec4(r0, 1.);
+#ifdef LIVE
+  { vec3 b = pose(w.xyz, w.xyz); vN = normalize(pose(w.xyz + normalize(vN) * .02, w.xyz) - b); w.xyz = b; }
+#endif
+  vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: LOOK + `
+uniform vec3 base, eyeC[2]; uniform float uL, eyeR, uN, uS; uniform vec3 prints[20]; uniform sampler2D tex; varying vec3 vN, vW, vI, vC, vR; varying vec2 vU;
+float h3(vec3 p) { p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float ns(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f); return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y), mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + 1.), f.x), f.y), f.z); }
+void main() { vec3 N = normalize(vN), E = normalize(cameraPosition - vW), I = vI * vI * IM, C = base; float R = ${f(p.rough)}, M = ${f(p.metal)}, back = 0., lit = 1.;
+  if (!gl_FrontFacing) { N = -N; back = 1.; }
+#ifdef GLINT
+  if (uL > .3) discard;
+#endif
+#ifdef COL
+  C = pow(vC, vec3(2.2));
+#endif
+#ifdef IMG
+  C = texture2D(tex, vU).rgb;
+#endif
+  C *= ${f(p.under)};
+#ifdef EYE
+  { vec3 c = distance(vR, eyeC[0]) < distance(vR, eyeC[1]) ? eyeC[0] : eyeC[1]; if ((vR.y - c.y) / eyeR > mix(1.05, -.85, uL)) { show(vec3(.012, .009, .008) * (.3 + 1.6 * I)); return; } }      // まぶた
+#endif
+#ifdef EARTH
+  { vec3 q = vec3(vR.xy, vR.z + uS); float sn = smoothstep(0., .3, uN * 1.35 - ns(q * 1.7)); vec3 w = vec3(.86, .9, .97) * (.93 + .12 * ns(q * 1.1)); for (int i = 0; i < 20; i++) { float d = length((vR.xz - vec2(prints[i].x, prints[i].y - uS)) / vec2(.2, .27)); w *= 1. - vec3(.6, .5, .36) * smoothstep(1., .5, d) + .07 * smoothstep(1.5, 1.15, d) * smoothstep(.95, 1.1, d); }
+    float gl = step(.9965, h3(floor(q * 34.))) * uN; C = mix(C, w + gl * .9, sn); }
+#endif
+#ifdef BUMP
+  { float sc = ${f(p.bump?.[0] ?? 1)}, am = ${f(p.bump?.[1] ?? 0)} * (1. - smoothstep(.35, 1.3, length(fwidth(vR)) * sc)); vec3 q = vR * sc;
+#ifdef EARTH
+  q.z += uS * sc; am *= mix(1., .3, uN);
+#endif
+  float e = .35, o = ns(q); vec3 g = vec3(ns(q + vec3(e,0,0)) - o, ns(q + vec3(0,e,0)) - o, ns(q + vec3(0,0,e)) - o) / e; g -= N * dot(g, N); vec3 n = normalize(N - g * am * .9); lit = clamp((.75 + .6 * dot(n, L1)) / (.75 + .6 * dot(N, L1)), .4, 1.7) * (1. + (o - .5) * am * .5); N = n; }
+#endif
+  float nv = clamp(dot(N, E), 0., 1.), occ = clamp(dot(I, vec3(.3333)) * 1.5 + .04, 0., 1.); vec3 F0 = mix(vec3(${f(p.spec * .08)}), C, M), F = F0 + (max(vec3(1. - R), F0) - F0) * pow(1. - nv, 5.), D = I * lit * mix(1., .4, back);
+  vec3 c = C * D * (1. - M) + env(reflect(-E, N), R) * F * mix(occ, max(occ, .3), M) * (1. - back) + I * ${f(p.sheen * .04)} * pow(1. - nv, 3.) + C * I * ${f(p.sss * .25)} + base * ${f(p.emit)};
+  ${p.coat ? `c += env(reflect(-E, N), .12) * ${f(p.coat)} * (.04 + .96 * pow(1. - nv, 5.)) * occ;` : ''}
+  show(c); }` });
+}
+// 毛: 根元・中ほど・先を通る曲線にそった、いつもカメラを向く細い帯。遠くでは1画素より細くしない
+const px = { value: .001 }, thick = { value: 1 }, blade = []; [0, .34, .68].forEach(v => blade.push(-1, v, 0, 1, v, 0)); blade.push(0, 1, 0);
+const furMat = [0, 1, 2].map(on => new THREE.ShaderMaterial({ defines: on ? on > 1 ? { LIVE: 1, UNDER: 1 } : { LIVE: 1 } : { GROUND: 1 }, uniforms: { ...live, px, thick }, side: THREE.DoubleSide,
+  vertexShader: Q + POSE + SLIDE + `float h1(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
+attribute vec4 nrm, a, b, c, tint, irr; uniform float px, thick; varying vec3 vC, vI, vT, vW; varying vec2 vS;
+void main() { float s = position.y, e = 1. - s; vec3 A = a.xyz * Q, M = b.xyz * Q, Z = c.xyz * Q, kI = vec3(1.);
+#ifdef GROUND
+  { float f; vec3 d = slide(A, kI, f); float r = h1(float(gl_InstanceID)), r2 = h1(float(gl_InstanceID) + 5.7), tall = mix(1.15 + 2. * r * r * r, r > .985 ? 2.1 : 0., smoothstep(r2 * .5, r2 * .5 + .5, uN)); f *= tall; vec2 wind = vec2(sin(uT * 1.7 + A.x * 1.1 + (A.z - uS) * .9), .6 * sin(uT * 1.3 + A.x * .7 - (A.z - uS) * 1.2)) * .035 * f * f;
+    vec3 up1 = vec3(0., length(Z - A) * .35 * max(0., f - 1.), 0.); M = A + (M - A) * f + d + up1 * .5; Z = A + (Z - A) * f + d + up1; Z.xz += wind; M.xz += wind * .3; A += d; }
+#endif
+  float wide = b.w * Q, soft = 0.;
+#ifdef LIVE
+  { float m = puff(A), i = float(gl_InstanceID); vec3 n = nrm.xyz, D1 = M - A, D2 = Z - A; soft = m;
+#ifdef UNDER
+    vec3 j = vec3(h1(i), h1(i + 7.3), h1(i + 3.1)) - .5; j -= n * dot(j, n); float l = length(D2) * (.7 + .5 * h1(i + 1.7)) * smoothstep(.05, .5, m); vec3 dir = normalize(normalize(D2 + 1e-5) * .95 + n * .3 + j * .38);
+    A += j * .12 + n * .195 * m; M = A + dir * l * .5 + n * l * .1; Z = A + dir * l + j * l * .08; wide *= .8;
+#else
+    A += n * .2 * m; M = A + D1 * (1. + .42 * m) + n * .11 * m; Z = A + D2 * (1. + .4 * m) + n * .13 * m;
+#endif
+  }
+#endif
+  vec3 T = mat3(modelMatrix) * ((M - A) * e + (Z - M) * s + 1e-5); vec4 w = modelMatrix * vec4(A * e * e + M * 2. * e * s + Z * s * s, 1.);
+#ifdef LIVE
+  { vec3 r = (modelMatrix * vec4(A, 1.)).xyz, b = pose(w.xyz, r); T = (pose(w.xyz + normalize(T) * .02, r) - b) * 50.; w.xyz = b; }
+#endif
+  vec3 D = cameraPosition - w.xyz; w.xyz += normalize(cross(T, D)) * max(wide * thick * (1. - .55 * s * s), length(D) * px * .55) * position.x;
+  vC = pow(tint.rgb, vec3(2.2));
+#ifdef GROUND
+  { float r = h1(float(gl_InstanceID) + 2.2); vC = mix(vC * mix(vec3(.75, 1.25, .6), vec3(1.35, 1.6, .65), r), vec3(.34, .25, .12) * (.7 + .6 * r), uN); }
+#endif
+  { float g = dot(vC, vec3(.3, .6, .1)); vec3 pale = vec3(.52, .43, .32) * (.55 + .9 * sqrt(g)) * smoothstep(.015, .16, g);
+#ifdef UNDER
+  vC = mix(vC * 1.12, pale, .3);
+#else
+  vC = mix(vC, pale, .06 * soft);
+#endif
+  } vI = irr.rgb * irr.rgb * kI; vT = normalize(T); vS = vec2(s, tint.a); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: LOOK + `varying vec3 vC, vI, vT, vW; varying vec2 vS;
+vec3 kk(vec3 E, vec3 L, vec3 c) { float h = dot(vT, normalize(L + E)); return c * pow(max(0., 1. - h * h), 24.); }
+void main() { vec3 E = normalize(cameraPosition - vW), I = vI * IM; float o = clamp(dot(I, vec3(.3333)) * 1.4, 0., 1.); vec3 c = vC * (I + .03) * mix(1., mix(.5, 1.22, vS.x), vS.y); c += o * o * mix(.3, 1., vS.x) * .028 * (${J.lamps.slice(0, 3).map(l => `kk(E, ${v3(l.d)}, ${v3(l.c.map(x => x * l.r2 * PI))})`).join(' + ')}); show(c); }` }));
+
+// ---------- 組み立て ----------
+const rigs = {}; function node(n) { if (rigs[n]) return rigs[n]; const r = J.rig[n], g = new THREE.Group(), k = new THREE.Group(), p = r.parent && r.parent !== n ? node(r.parent) : null, pv = new THREE.Vector3(...r.pivot); g.position.copy(pv); k.position.copy(pv).negate(); g.add(k); (p ? p.k : scene).add(g); return rigs[n] = Object.assign(g, { k, motion: r.motion ?? [] }) }
+const put = (rig, g, m) => { const o = new THREE.Mesh(g, m); o.frustumCulled = false; node(rig).k.add(o); return o };
+for (const m of J.mesh) { if (m.mat === 'leaf') continue; const g = new THREE.BufferGeometry(); g.setAttribute('pos', att(Int16Array, m.pos, 4)); g.setAttribute('nor', att(Int8Array, m.nor, 4, true)); g.setAttribute('irr', att(Uint8Array, m.irr, 4, true)); if (m.uv) g.setAttribute('uv', att(Uint16Array, m.uv, 2, true)); if (m.col) g.setAttribute('tint', att(Uint8Array, m.col, 4, true)); g.setIndex(att(m.wide ? Uint32Array : Uint16Array, m.idx, 1)); put(m.rig, g, material(m.mat, m.rig === 'static'));
+  if (m.mat === 'eye') { const p = arr(Int16Array, m.pos), n = p.length / 8; live.eyeC.value.forEach((c, e) => { for (let i = 0; i < n; i++) c.add(new THREE.Vector3(...p.subarray((e * n + i) * 4, (e * n + i) * 4 + 3))); c.multiplyScalar(1 / n / J.q) }); live.eyeR.value = new THREE.Vector3(...p.subarray(0, 3)).divideScalar(J.q).distanceTo(live.eyeC.value[0]) } }
+// 毛の根元ごとの皮の向き: 皮の点を 0.1 刻みの箱に入れて平均する
+const GX = 60, GY = 70, GZ = 110, box = new Float32Array(GX * GY * GZ * 3), cell = (x, y, z) => (((x * 10 + 30) | 0) * GY + ((y * 10 + 12) | 0)) * GZ + ((z * 10 + 60) | 0), inv = 1 / J.q;
+for (const m of J.mesh) if (m.mat === 'skin') { const p = arr(Int16Array, m.pos), n = arr(Int8Array, m.nor); for (let i = 0; i < p.length; i += 4) { const k = cell(p[i] * inv, p[i + 1] * inv, p[i + 2] * inv) * 3; box[k] += n[i]; box[k + 1] += n[i + 1]; box[k + 2] += n[i + 2] } }
+const NEAR = [0, 0, 0, .06, 0, 0, -.06, 0, 0, 0, .06, 0, 0, -.06, 0, 0, 0, .06, 0, 0, -.06];
+function normals(q) { const a = arr(Int16Array, q.a), o = new Int8Array(q.n * 4); window.lost ??= 0; for (let i = 0; i < q.n; i++) { const x = a[i * 4] * inv, y = a[i * 4 + 1] * inv, z = a[i * 4 + 2] * inv; let l = 0; for (let s = 0; s < 21 && !l; s += 3) { const k = cell(x + NEAR[s], y + NEAR[s + 1], z + NEAR[s + 2]) * 3, u = box[k], v = box[k + 1], w = box[k + 2]; l = Math.sqrt(u * u + v * v + w * w); if (l) { o[i * 4] = u / l * 127; o[i * 4 + 1] = v / l * 127; o[i * 4 + 2] = w / l * 127 } } if (!l) lost++ } return new THREE.InstancedBufferAttribute(o, 4, true) }
+function groom(q, nr, ir) {      // となり合う毛の向き・長さ・色を平均へ寄せて、毛並みをそろえる
+  const a = arr(Int16Array, q.a), b = arr(Int16Array, q.b), c = arr(Int16Array, q.c), col = arr(Uint8Array, q.col), N = 10; let g = new Float32Array(GX * GY * GZ * N); const at = new Int32Array(q.n), hid = new Uint8Array(q.n);
+  for (let i = 0; i < q.n; i++) { const o = i * 4, y = a[o + 1] * inv, z = a[o + 2] * inv; hid[i] = y > 1.9 && z < -1.4 && z > -3.4 && max(ir[o], ir[o + 1], ir[o + 2]) < 112 }      // しっぽの付け根で、体の中に埋まっている毛は使わない
+  for (let i = 0; i < q.n; i++) { const o = i * 4, x = c[o] - a[o], y = c[o + 1] - a[o + 1], z = c[o + 2] - a[o + 2], l = Math.sqrt(x * x + y * y + z * z) || 1, k = at[i] = cell(a[o] * inv, a[o + 1] * inv, a[o + 2] * inv) * N; if (hid[i]) continue; g[k] += x / l; g[k + 1] += y / l; g[k + 2] += z / l; g[k + 3] += col[o]; g[k + 4] += col[o + 1]; g[k + 5] += col[o + 2]; g[k + 6]++; for (let j = 0; j < 3; j++) g[k + 7 + j] += ir[o + j] * ir[o + j] }
+  for (const st of [N, GZ * N, GZ * GY * N]) { const h = new Float32Array(g.length); for (let k = st; k < g.length - st; k += N) if (g[k + 6] || g[k - st + 6] || g[k + st + 6]) for (let j = 0; j < N; j++) h[k + j] = g[k + j] + .5 * (g[k - st + j] + g[k + st + j]); g = h }
+  for (let i = 0; i < q.n; i++) { const o = i * 4, k = at[i], py = a[o + 1] * inv, pz = a[o + 2] * inv; if (!hid[i] && py > 1.1 && py < 2.6 && pz < -.6 && pz > -2.3 && g[k + 6]) {      // ももの毛の間から突き出す、向きか色の合わない毛
+      const x = c[o] - a[o], y = c[o + 1] - a[o + 1], z = c[o + 2] - a[o + 2], L = Math.sqrt(g[k] ** 2 + g[k + 1] ** 2 + g[k + 2] ** 2) || 1, l = Math.sqrt(x * x + y * y + z * z) || 1; if ((x * g[k] + y * g[k + 1] + z * g[k + 2]) / L / l < .35 || col[o] + col[o + 1] + col[o + 2] < .5 * (g[k + 3] + g[k + 4] + g[k + 5]) / g[k + 6]) hid[i] = 1 }
+    if (hid[i]) { for (let j = 0; j < 3; j++) b[o + j] = c[o + j] = a[o + j]; b[o + 3] = 0; continue } if (g[k + 6]) for (let j = 0; j < 3; j++) ir[o + j] = max(ir[o + j], Math.sqrt(g[k + 7 + j] / g[k + 6]) * .92);      // 1本だけ真っ黒な影をならす
+    const X = g[k], Y = g[k + 1], Z = g[k + 2], L = Math.sqrt(X * X + Y * Y + Z * Z); if (L < 1e-4) continue; const x = c[o] - a[o], y = c[o + 1] - a[o + 1], z = c[o + 2] - a[o + 2], l = Math.sqrt(x * x + y * y + z * z) || 1, co = max(0, min(1, (L / g[k + 6] - .55) / .3)), w = .78 * co; let u = x / l * (1 - w) + X / L * w, v = y / l * (1 - w) + Y / L * w, s = z / l * (1 - w) + Z / L * w; { const nx = nr[o] / 127, ny = nr[o + 1] / 127, nz = nr[o + 2] / 127, e = min(.3, (x * nx + y * ny + z * nz) / l) - (u * nx + v * ny + s * nz); if (e > 0) { u += nx * e; v += ny * e; s += nz * e } }
+    const m = l / (Math.sqrt(u * u + v * v + s * s) || 1); u *= m; v *= m; s *= m;
+    const bx = b[o] - a[o] - x / 2, by = b[o + 1] - a[o + 1] - y / 2, bz = b[o + 2] - a[o + 2] - z / 2; b[o] = a[o] + u / 2 + bx * .7; b[o + 1] = a[o + 1] + v / 2 + by * .7; b[o + 2] = a[o + 2] + s / 2 + bz * .7; c[o] = a[o] + u; c[o + 1] = a[o + 1] + v; c[o + 2] = a[o + 2] + s;
+    if (a[o + 2] * inv < 2.2) for (let j = 0; j < 3; j++) col[o + j] += (g[k + 3 + j] / g[k + 6] - col[o + j]) * .38 * co } }
+const under = [], furs = J.fur.flatMap(q => { const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(blade), 3)); g.setIndex([0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4, 4, 5, 6]); g.instanceCount = q.n; for (const k of 'abc') g.setAttribute(k, ins(Int16Array, q[k], 4)); g.setAttribute('tint', ins(Uint8Array, q.col, 4, true)); g.setAttribute('irr', ins(Uint8Array, q.irr, 4, true)); if (q.rig === 'static') { put(q.rig, g, furMat[0]); return [{ g, n: q.n }] }
+  g.setAttribute('nrm', normals(q)); if (!/^ear/.test(q.rig)) groom(q, g.attributes.nrm.array, g.attributes.irr.array); put(q.rig, g, furMat[1]); if (/^ear/.test(q.rig)) return [{ g, n: q.n }];
+  const u = new THREE.InstancedBufferGeometry(); for (const k in g.attributes) u.setAttribute(k, g.attributes[k]); u.setIndex(g.index); const n = q.n * .85 | 0; u.instanceCount = n; under.push(put(q.rig, u, furMat[2])); return [{ g, n: q.n }, { g: u, n }] });
+{ // 草の根元の明るさを上から見た地図にする
+  const q = J.fur.find(q => q.rig === 'static'), a = arr(Int16Array, q.a), l = arr(Uint8Array, q.irr), N = 48; let s = new Float32Array(N * N * 4);
+  for (let i = 0; i < q.n; i++) { const x = (a[i * 4] / J.q / 7.2 + .5) * N | 0, z = (a[i * 4 + 2] / J.q / 8.4 + .5) * N | 0, o = (z * N + x) * 4; for (let k = 0; k < 3; k++) s[o + k] += (l[i * 4 + k] / 255) ** 2; s[o + 3]++ }
+  for (let r = 0; r < 2; r++) { const d = new Float32Array(s.length); for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) { const u = min(N - 1, max(0, x + i)), v = min(N - 1, max(0, z + j)), w = i || j ? .5 : 1; for (let k = 0; k < 4; k++) d[(z * N + x) * 4 + k] += s[(v * N + u) * 4 + k] * w } s = d }
+  const b = new Uint8Array(N * N * 4); for (let i = 0; i < N * N; i++) for (let k = 0; k < 3; k++) b[i * 4 + k] = s[i * 4 + 3] ? 255 * Math.sqrt(s[i * 4 + k] / s[i * 4 + 3]) : 128;
+  const x = live.shade.value = new THREE.DataTexture(b, N, N); x.minFilter = x.magFilter = THREE.LinearFilter; x.needsUpdate = true }
+// ---------- 夏の花と、冬に降る雪 ----------
+{ let s = 11; const R1 = () => (s = (s * 16807) % 2147483647) / 2147483647, G = (petals, wide, cup, core, two) => { const P = [], K = [], I = [], add = (x, y, z, k) => { P.push(x, y, z); K.push(k); return K.length - 1 };
+    for (let i = 0; i < 3; i++) { const a = i * 2.094, b = a + 2.094, q = [add(cos(a), 0, sin(a), 0), add(cos(b), 0, sin(b), 0), add(cos(a), 1, sin(a), 0), add(cos(b), 1, sin(b), 0)]; I.push(q[0], q[2], q[1], q[1], q[2], q[3]) }
+    for (let r = 0; r < (two ? 2 : 1); r++) for (let i = 0; i < petals; i++) { const a = (i + r * .5) / petals * 2 * PI, k = r ? .68 : 1, h = cup * k + r * .12, pt = (d, w, y) => add(cos(a) * d * k - sin(a) * w, y, sin(a) * d * k + cos(a) * w, 1), q = [pt(.12, 0, .02 + r * .08), pt(.6, -wide, h * .5), pt(.6, wide, h * .5), pt(.93, -wide * .62, h), pt(.93, wide * .62, h), pt(1.02, 0, h)]; I.push(q[0], q[1], q[2], q[1], q[3], q[2], q[2], q[3], q[4], q[3], q[5], q[4]) }
+    const top = add(0, .2 + (two ? .15 : 0), 0, 2), ring = []; for (let i = 0; i < 9; i++) ring.push(add(cos(i * .698) * core, .07, sin(i * .698) * core, 2)); for (let i = 0; i < 9; i++) I.push(top, ring[(i + 1) % 9], ring[i]); return [P, K, I] };
+  for (const [n, geo, petal, core, size, tall] of [[46, G(13, .13, .1, .27), 0xffffff, 0xf2b632, .17, [.45, .85]], [44, G(11, .16, .28, .2, true), 0xffd21f, 0xf0a010, .125, [.3, .6]], [34, G(8, .3, .2, .2), 0xf08fc0, 0xf4c542, .19, [.6, 1.05]], [26, G(5, .34, .3, .12), 0x7f86e8, 0xfff2b0, .1, [.35, .6]]]) {
+    const g = new THREE.InstancedBufferGeometry(), root = [], bend = []; g.setAttribute('position', new THREE.Float32BufferAttribute(geo[0], 3)); g.setAttribute('kind', new THREE.Float32BufferAttribute(geo[1], 1)); g.setIndex(geo[2]); g.instanceCount = n;
+    for (let i = 0; i < n; i++) { const x = (R1() < .5 ? -1 : 1) * (.95 + 2.25 * R1() ** .8), z = (R1() * 2 - 1) * 3.9 * Math.sqrt(max(0, .93 - x * x / 12.25)); root.push(x, min(.01, .34 * Math.sqrt(max(0, 1 - x * x / 12.25 - z * z / 16)) - .3) - .02, z - .05, tall[0] + (tall[1] - tall[0]) * R1()); bend.push((R1() - .5) * .7, (R1() - .5) * .7, R1() * 6.28, size * (.8 + .4 * R1())) }
+    g.setAttribute('root', new THREE.InstancedBufferAttribute(new Float32Array(root), 4)); g.setAttribute('bend', new THREE.InstancedBufferAttribute(new Float32Array(bend), 4)); const rgb = h => new THREE.Color(h);
+    put('static', g, new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { ...live, petal: { value: rgb(petal) }, core: { value: rgb(core) } }, vertexShader: 'uniform float uN;\n' + SLIDE + `attribute vec4 root, bend; attribute float kind; varying vec3 vI, vP; varying float vK;
+void main() { vec3 k; float f; vec3 b = root.xyz + slide(root.xyz, k, f), n; f *= 1. - smoothstep(.05, .55, uN); float h = root.w * f, a = uT * 1.6 + bend.z; vec2 l = bend.xy + vec2(sin(a), .7 * cos(a * .8)) * .13; vec3 top = b + vec3(l.x * h * .6, h, l.y * h * .6), p; vK = kind; vP = position;
+  if (kind < .5) { float s = position.y; p = mix(b, top, s); p.xz += position.xz * .016 * f - l * h * .25 * s * (1. - s); } else { n = normalize(vec3(l.x * 1.3, 1., l.y * 1.3)); vec3 u = normalize(cross(n, vec3(0., 0., 1.))), v = cross(u, n); p = top + (u * position.x + n * position.y + v * position.z) * bend.w * f; }
+  vI = sh(b.x, b.z + .0); gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.); }`, fragmentShader: LOOK + `uniform vec3 petal, core; varying vec3 vI, vP; varying float vK;
+void main() { float r = length(vP.xz); vec3 c = vK < .5 ? vec3(.12, .24, .05) * (.5 + .7 * vP.y) : vK < 1.5 ? petal * (.62 + .38 * smoothstep(.1, .8, r)) : core * (.75 + 1.2 * vP.y); show(c * (vI * IM * 1.35 + .05)); }` })) }
+  const n = 260, a = new Float32Array(n * 3), g = new THREE.BufferGeometry(); for (let i = 0; i < n; i++) { const r = 5.2 * Math.sqrt(R1()), q = R1() * 6.28; a.set([cos(q) * r, R1() * 8, sin(q) * r], i * 3) } g.setAttribute('position', new THREE.BufferAttribute(a, 3));
+  const m = new THREE.Points(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { ...live, px }, vertexShader: `uniform float uT, uN, uS, px; varying float vA; float h(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
+void main() { float i = float(gl_VertexID), v = .55 + .5 * h(i); vec3 p = position; p.y = mod(p.y - uT * v, 8.) - .15; p.x += .35 * sin(uT * .7 + i); p.z += .3 * cos(uT * .6 + i * 1.7); vA = smoothstep(.4, 1., uN) * smoothstep(8., 6.8, p.y) * smoothstep(-.15, .2, p.y); vec4 e = viewMatrix * vec4(p, 1.); gl_Position = projectionMatrix * e; gl_PointSize = clamp((.05 + .05 * h(i + 3.)) / (-e.z * px), 1.5, 40.); }`, fragmentShader: 'varying float vA; void main() { float d = length(gl_PointCoord - .5); gl_FragColor = vec4(1., 1., 1., vA * .95 * smoothstep(.5, .2, d)); }' })); m.frustumCulled = false; m.renderOrder = 2; scene.add(m) }
+const dome = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 24), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, uniforms: { ...live }, vertexShader: 'varying vec3 d; void main() { d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }', fragmentShader: LOOK + 'uniform float uN; varying vec3 d; void main() { vec3 n = normalize(d), c = sky(n, 0.); float l = dot(c, vec3(.3, .6, .1)); show(mix(mix(c * vec3(.8, 1.02, 1.18), vec3(.50, .68, .42) * (.55 + l), smoothstep(.02, -.3, n.y) * .7), mix(vec3(.62, .72, .86) * (.25 + .85 * l), vec3(.50, .58, .70) * .8, smoothstep(.1, -.35, n.y) * .6), uN)); }' })); dome.renderOrder = -1; scene.add(dome);
+
+// ---------- 操作 ----------
+let far = 1, near = 0, aim = 0; const orb = new OrbitControls(cam, gl.domElement), H = J.box.hi - J.box.lo, R = J.box.r; Object.assign(orb, { enablePan: false, enableDamping: true, minPolarAngle: .35, maxPolarAngle: 1.62, autoRotateSpeed: 1.6 }); orb.target.set(0, (J.box.hi + J.box.lo) / 2 - H * .05, 0);
+let auto = false, tour = 0, step = 0, rest = 9, held = false; const setAuto = on => { auto = on; $('auto').setAttribute('aria-pressed', on) };
+let turn = null, ratio = min(devicePixelRatio, 2), begun = false;
+function fit(keep) { const w = innerWidth, h = innerHeight, t = Math.tan(cam.fov * PI / 360); gl.setPixelRatio(ratio); gl.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); px.value = 2 * t / (h * ratio); if (keep) return;
+  const d = max(H * .62 / t, R * 1.06 / t / cam.aspect) + R * .6, dir = begun ? cam.position.clone().sub(orb.target) : new THREE.Vector3(.72, .14, 1); begun = true; cam.position.copy(orb.target).addScaledVector(dir.normalize(), d); orb.minDistance = d * .2; orb.maxDistance = d * 1.4; far = d }
+fit(); addEventListener('resize', () => fit());
+const spin = on => { orb.autoRotate = on; $('spin').setAttribute('aria-pressed', on) }; spin(false); $('spin').onclick = () => { turn = null; setAuto(false); spin(!orb.autoRotate) }; gl.domElement.addEventListener('wheel', () => { aim = near ? 2 : 0 }, { passive: true }); gl.domElement.addEventListener('pointerdown', e => { turn = null; aim = !near ? 0 : e.isPrimary ? aim : 2; spin(false) }); document.querySelectorAll('[data-a]').forEach(b => b.onclick = () => { spin(false); setAuto(false); turn = +b.dataset.a; near = b.dataset.f ? 1 : 0; aim = 1 });
+const NAP = new THREE.Vector3(.1, 1.1, 1.), MID = orb.target.clone(), FACE = new THREE.Vector3(.75, 3.62, 2.7);      // 「顔」で寄る場所
+// 重い端末では毛の本数と解像度を下げる
+let level = 0, slow = 0, seen = 0; function pace(raw) { if (raw > .25 || ++seen < 20) return; slow += (raw - slow) * .05; if (seen > 70 && slow > .03 && level < 3) { level++; seen = slow = 0; const k = [1, .6, .4, .25][level]; ratio = min(devicePixelRatio, [2, 1.5, 1.25, 1][level]); for (const q of furs) q.g.instanceCount = max(1, q.n * k | 0); thick.value = k ** -.45; fit(true) } }
+let T = 0;
+// ---------- しぐさ: 見回す・首をかしげる・においをかぐ・前足を上げる・まばたき・身ぶるい ----------
+const rnd = (a, b) => a + Math.random() * (b - a), now = { yaw: 0, pitch: 0, roll: 0, sway: 0, pa: 0, pb: 0, sniff: 0, curl: 0 }, vel = {}, goal = { ...now }; let next = 2, blinkAt = 1.5, blinkT = 9, shakeT = 9, shakeAt = 9;
+let always = false, walkTo = 0, gait = 0, phase = 0; const { atan2, acos } = Math;
+// 鳴き声: 吠えずに、長くのばした高めの物悲しい声。声の高さの線と口の響きから波形を計算する
+const CRY = [{ len: 1.35, f: [[0, 520], [.22, 860], [.6, 800], [1.35, 450]] }, { len: 1.25, f: [[0, 640], [.1, 800], [.24, 600], [.4, 560], [.62, 930], [.85, 860], [1.25, 500]], gap: [.22, .4] }, { len: .95, f: [[0, 760], [.16, 1120], [.42, 1040], [.95, 600]] }];
+const loud = (c, t) => t <= 0 || t >= c.len ? 0 : min(1, t / .07) * min(1, (c.len - t) / .4) ** 1.4 * (c.gap ? min(1, max(0, (c.gap[0] - t) / .06) + max(0, (t - c.gap[1]) / .08)) : 1);
+function voice(c, rate = 32000) { const n = c.len * rate | 0, o = new Float32Array(n); let ph = 0, br = 0, wob = 0, top = 0; const res = (f, F, w) => 1 / (1 + ((f - F) / w) ** 2);
+  for (let i = 0; i < n; i++) { const t = i / rate, k = max(1, c.f.findIndex(q => q[0] >= t)), a = c.f[k - 1], b = c.f[k], u = (t - a[0]) / (b[0] - a[0]), e = loud(c, t); wob += (Math.random() - .5 - wob) * .004; const f = (a[1] + (b[1] - a[1]) * u * u * (3 - 2 * u)) * (1 + .014 * sin(2 * PI * 6.3 * t) * min(1, t / .5) + wob * .12); ph += f / rate; let s = 0;
+    for (let h = 1; h < 9 && h * f < 9000; h++) s += sin(2 * PI * h * ph) * (res(h * f, 780, 380) + .42 * res(h * f, 1750, 420) + .16 * res(h * f, 3300, 700)) / h ** .55; br += (Math.random() * 2 - 1 - br) * .35; o[i] = e * (s * (1 + .1 * sin(PI * ph)) + br * .09 * (.6 + .4 * sin(2 * PI * ph))); top = max(top, abs(o[i])) }
+  for (let i = 0; i < n; i++) o[i] *= .5 / top; return o }
+let ac = null, cry = CRY[0], cryT = 9, wagT = 9; const heard = []; window.sound = () => ({ CRY, voice, loud, heard, state: ac?.state });
+function call() { cry = CRY[(CRY.indexOf(cry) + 1 + (Math.random() * 2 | 0)) % 3]; cryT = -.3; if (ac) { const d = voice(cry), b = ac.createBuffer(1, d.length, 32000), s = ac.createBufferSource(); b.copyToChannel(d, 0); s.buffer = b; s.playbackRate.value = rnd(.96, 1.05); s.connect(ac.destination); s.start(ac.currentTime + .3); heard.push(d.length) } }
+const ACT = {
+  wag() { Object.assign(goal, { yaw: rnd(-.35, .05), pitch: -.04, roll: rnd(-.1, .1), sway: 0, pa: 0, pb: 0, sniff: 0 }); wagT = 0; return 3.2 },
+  cry() { Object.assign(goal, { yaw: rnd(-.4, 0), pitch: -.24, roll: 0, sway: 0, pa: 0, pb: 0, sniff: 0 }); call(); return cry.len + .8 },
+  jump() { Object.assign(goal, { yaw: -.45, pitch: -.04, roll: 0, sway: 0, pa: 0, pb: 0, sniff: 0 }); jumpT = 0; return HOPT + .5 },
+  curl() { Object.assign(goal, { yaw: -.35, pitch: .16, roll: .1, sway: 0, pa: 0, pb: 0, sniff: 0, curl: 1 }); return nap ? 1e9 : rnd(11, 17) },
+  walk() { Object.assign(goal, { yaw: rnd(-.62, -.3), pitch: rnd(.36, .62), roll: 0, sway: 0, pa: 0, pb: 0, sniff: 0 }); walkTo = 1; return always ? rnd(2, 4) : rnd(5, 8) },
+  look() { Object.assign(goal, { yaw: rnd(-1, .3), pitch: rnd(-.14, .2), roll: rnd(-.08, .08), sway: rnd(-.09, .09), pa: 0, pb: 0, sniff: 0 }); return rnd(1.8, 4) },
+  tilt() { Object.assign(goal, { yaw: rnd(-.15, .1), pitch: .03, roll: (Math.random() < .5 ? -1 : 1) * .3, pa: 0, pb: 0, sniff: 0 }); return rnd(1.8, 2.8) },
+  sniff() { Object.assign(goal, { yaw: rnd(-.8, 0), pitch: 1.12, roll: 0, sway: 0, pa: 0, pb: 0, sniff: 1 }); return rnd(3, 4.5) },
+  paw() { const k = Math.random() < .5 ? 1 : 0; Object.assign(goal, { yaw: rnd(-.5, .1), pitch: -.06, roll: 0, sway: k ? -.12 : .12, pa: k, pb: 1 - k, sniff: 0 }); return rnd(1.6, 2.6) },
+  shake() { Object.assign(goal, { yaw: -.4, pitch: .12, roll: 0, sway: 0, pa: 0, pb: 0, sniff: 0 }); walkTo = 0; shakeT = gait > .3 ? -.9 : -.35; shakeAt = T + rnd(16, 26); return gait > .3 ? 2.8 : 2.2 } };
+let queued = null, nap = false;      // 丸まっている時は起きてから、歩いている時は止まってから次へ移る
+window.act = n => { const busy = jumpT < HOPT ? HOPT - jumpT + .05 : now.curl > .1 && n !== 'curl' ? .3 : gait > .1 && (n === 'curl' || n === 'jump') ? .15 : 0; if (n !== 'walk') walkTo = 0; if (n !== 'curl') { goal.curl = 0; nap = false } if (busy) { if (now.curl > .1) Object.assign(goal, { pitch: 0, roll: 0 }); queued = n; next = T + busy; return } queued = null; next = T + ACT[n]() };
+$('jump').onclick = () => act('jump'); $('curl').onclick = () => { if (goal.curl || queued === 'curl') act('look'); else { stopWalk(); setAuto(false); nap = true; act('curl') } }; const stopWalk = () => { always = false; $('walk').setAttribute('aria-pressed', false) }; $('walk').onclick = () => { always = !always; $('walk').setAttribute('aria-pressed', always); setAuto(false); if (always) act('walk'); else { walkTo = 0; next = T + 1.5 } }; $('shake').onclick = () => act('shake'); $('wag').onclick = () => act('wag'); $('cry').onclick = () => { if (cryT < cry.len) return; try { ac ??= new AudioContext(); ac.resume() } catch (e) {} act('cry') };
+let tap = null; const ray = new THREE.Raycaster(), body3 = new THREE.Box3(new THREE.Vector3(-1.4, .1, -3.3), new THREE.Vector3(1.6, 4.7, 3.9));      // たぬきを軽くたたくと身ぶるいする
+window.tourAt = (u, n) => { tour = u * LAP; step = n };
+const wake = () => { if (goal.curl) act('look') };
+$('auto').onclick = () => { if (auto) return setAuto(false); stopWalk(); spin(false); turn = null; near = aim = 0; rest = 1.5; setAuto(true); if (nap) wake() };
+addEventListener('pointerdown', e => { if (e.target === gl.domElement) held = true }, true); for (const n of ['pointerup', 'pointercancel']) addEventListener(n, () => held = false); gl.domElement.addEventListener('wheel', () => rest = 0, { passive: true });
+gl.domElement.addEventListener('pointerdown', e => { tap = [e.clientX, e.clientY, performance.now()] }); gl.domElement.addEventListener('pointerup', e => { if (!tap || Math.hypot(e.clientX - tap[0], e.clientY - tap[1]) > 7 || performance.now() - tap[2] > 350) return; ray.setFromCamera(new THREE.Vector2(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2), cam); if (ray.ray.intersectsBox(body3)) act('shake') });
+// 跳ぶ: しゃがむ→前足が離れる→後ろ脚で蹴る→脚を畳む→前足、後ろ足の順に着く。列は 時刻, 前の胴, 後ろの胴, 前足の高さ, 後ろ足の高さ, 前足の前後, 後ろ足の前後, 前足の折れ, 後ろ足の折れ
+const HOP = [[0, 0, 0, 0, 0, 0, 0, 0, 0], [.32, -.62, -.62, 0, 0, 0, .1, 0, 0], [.47, .3, -.1, .42, 0, .25, -.15, .7, .45], [.6, 1.15, .62, 1.42, .45, .15, -.6, 1.2, 1.1], [.76, 1.45, 1.15, 1.72, 1.4, .15, -.35, 1., .9], [.92, .98, 1.08, .85, 1.45, .45, .15, .2, .5], [1.04, .3, .62, .05, .68, .38, .35, 0, .1], [1.18, -.5, -.3, 0, 0, .2, .28, 0, 0], [1.6, 0, 0, 0, 0, 0, 0, 0, 0]], HOPT = 1.6; let jumpT = 9;
+function hop(t) { if (t <= 0 || t >= HOPT) return HOP[0]; const i = HOP.findIndex(k => k[0] > t) - 1, a = HOP[i], b = HOP[i + 1], z = HOP[i - 1] ?? a, y = HOP[i + 2] ?? b, h = b[0] - a[0], u = (t - a[0]) / h; return a.map((v, k) => { const m = i ? (b[k] - z[k]) / (b[0] - z[0]) * h : 0, n = HOP[i + 2] ? (y[k] - v) / (y[0] - a[0]) * h : 0, w = (2 * u ** 3 - 3 * u * u + 1) * v + (u ** 3 - 2 * u * u + u) * m + (3 * u * u - 2 * u ** 3) * b[k] + (u ** 3 - u * u) * n; return k > 2 && k !== 5 && k !== 6 ? max(0, w) : w }) }
+// 歩き: ホンドタヌキが真横を歩く動画をコマ送りで測った値。1周期0.75秒、7割は着地。同じ側の後ろ脚が着いて0.16周期後に前脚が着く。鼻は地面近く。着いている足は地面と同じ速さで後ろへ動く
+const REACH = .7, STAY = .7, BEAT = .75, ease = x => x * x * (3 - 2 * x);
+const lifted = [1, 1, 1, 1]; let stamp = 0;
+function stride(dt) {
+  gait += max(-dt / .7, min(dt / .7, walkTo - gait)); const g = ease(gait); if (g > 0) phase += dt / BEAT; if (window.hold != null) phase = window.hold; jumpT = window.freeze ?? jumpT + dt; window.live_gait = () => gait; const J_ = hop(jumpT), C = live.uC.value, leap = jumpT > .4 && jumpT < 1.12 ? sin((jumpT - .4) / .72 * PI) : 0; live.uS.value += g * dt * 2 * REACH / (STAY * BEAT) + leap * dt * 4.2; live.uF.value = max(g, jumpT < HOPT ? sin(jumpT / HOPT * PI) ** .4 : 0);
+  const bh = g * (-.1 + .03 * cos(4 * PI * (phase - .35))) + J_[2] - 1.22 * C, bf = g * (-.24 + .03 * cos(4 * PI * (phase - .01))) + J_[1] - 1.22 * C; live.uW.value.set(bh, bf, g, phase % 1 * 2 * PI); window.feet = [];
+  BONE.forEach(([s, e, w], i) => {
+    const fr = i < 2, bob = fr ? bf : bh, u = (phase + [.84, .34, 0, .5][i]) % 1, k = u < STAY ? 0 : (u - STAY) / (1 - STAY), tz = (u < STAY ? REACH - 2 * REACH * u / STAY : -REACH + 2 * REACH * ease(k) - 2 * REACH * (1 - STAY) / STAY * (k * (1 - k) ** 2 - k * k * (1 - k))), up = k ? sin(PI * k ** .85) * (fr ? .17 : .13) : 0, fold = fr ? .95 : .85;      // 離れる時と着く時の速さを地面に合わせる
+    const a = J_[fr ? 7 : 8] + g * (u < STAY ? .5 * ease(max(0, u / STAY - .6) / .4) : k < .4 ? .5 + (fold - .5) * ease(k / .4) : fold * (1 - ease(min(1, (k - .4) / .52))));      // かかとの上がり
+    const hgt = up * g + J_[fr ? 3 : 4] + (fr ? (i ? now.pa : now.pb) * .3 : 0); if (hgt > .04) lifted[i] = 1; else if (lifted[i] && hgt < .02) { lifted[i] = 0; live.prints.value[stamp++ % 20].set((i % 2 ? 1 : -1) * (.5 - .18 * g), w[0] + ((fr ? 1.27 : -1.62) + tz - w[0]) * g + .2 + J_[fr ? 5 : 6] + live.uS.value, 1) }      // 着いた所に足あと
+    const tip = [.3, .06 - w[1]], z0 = w[0] + ((fr ? 1.27 : -1.62) + tz - w[0]) * g + tip[0] + J_[fr ? 5 : 6] + C * (fr ? .1 : .45), y0 = .06 + up * g - bob + J_[fr ? 3 : 4], z1 = z0 - (tip[1] * sin(a) + tip[0] * cos(a)), y1 = y0 - (tip[1] * cos(a) - tip[0] * sin(a));
+    const A = hypot(e[0] - s[0], e[1] - s[1]), B = hypot(w[0] - e[0], w[1] - e[1]), ang = (p, q) => atan2(q[0] - p[0], q[1] - p[1]), d = min((A + B) * .998, hypot(z1 - s[0], y1 - s[1])), t = [z1, y1], D0 = hypot(w[0] - s[0], w[1] - s[1]);
+    const cs = (x, y, z) => acos(max(-1, min(1, (x * x + y * y - z * z) / (2 * x * y)))), bend = fr ? 1 : -1, wrap = x => atan2(sin(x), cos(x));
+    const a1 = wrap(ang(s, t) - ang(s, w) + bend * (cs(A, d, B) - cs(A, D0, B))), a2 = -bend * (cs(A, B, D0) - cs(A, B, d)) * -1 * -1;
+    const h = (p, c, x) => [c[0] + (p[1] - c[1]) * sin(x) + (p[0] - c[0]) * cos(x), c[1] + (p[1] - c[1]) * cos(x) - (p[0] - c[0]) * sin(x)], r = h(h(w, e, a2), s, a1); live.uG.value[i].set(a1, a2, a - a1 - a2); feet.push({ u, err: hypot(r[0] - z1, r[1] - y1), toe: z0, y: y0 + bob }) }) }
+const TOUR = ['look', 'walk', 'sniff', 'jump', 'wag', 'walk', 'shake', 'paw', 'curl', 'wag', 'walk'], LAP = 60;      // オート: しぐさを順に見せ、一回りごとに季節を変える
+let breath = 0, coat = 1; const season = c => { coat = c; document.querySelectorAll('[data-c]').forEach(e => e.setAttribute('aria-pressed', +e.dataset.c === c)) }; document.querySelectorAll('[data-c]').forEach(b => b.onclick = () => season(+b.dataset.c)); setAuto(!still);
+function move(dt) {
+  if (!still) live.uT.value += dt; live.uN.value += max(-dt / 1.1, min(dt / 1.1, coat - live.uN.value)); for (const u of under) u.visible = live.uN.value > .02;
+  if (queued && T > next) act(queued); else if (always && T > next) act('walk'); else if (auto && T > next) { if (step && step % TOUR.length === 0) season(1 - coat); act(TOUR[step++ % TOUR.length]) } else if (!still && T > next) { const r = Math.random(); act(T > shakeAt ? 'shake' : r < .32 ? 'look' : r < .38 ? 'tilt' : r < .45 ? 'wag' : r < .56 ? 'sniff' : r < .64 ? 'paw' : r < .71 ? 'jump' : r < .78 ? 'curl' : 'walk') } else if (T > next) walkTo = 0;
+  live.uC.value = max(0, min(1, now.curl)); if (($('curl').getAttribute('aria-pressed') === 'true') !== !!goal.curl) $('curl').setAttribute('aria-pressed', !!goal.curl);
+  stride(dt);
+  for (const k in now) { const s = k === 'curl' ? 2.6 : k === 'sniff' ? 5 : k[0] === 'p' && k !== 'pitch' ? 7 : 4.2, g = goal[k] * (near && k === 'yaw' ? .4 : near && k === 'pitch' ? .6 : 1); vel[k] = (vel[k] ?? 0) + (s * s * (g - now[k]) - 2 * s * (vel[k] ?? 0)) * dt; now[k] += vel[k] * dt }      // 行きすぎずに、なめらかに近づく
+  shakeT += dt; cryT += dt; wagT += dt; const cr = loud(cry, cryT), wg = wagT < 3 ? min(1, wagT / .3) * min(1, (3 - wagT) / .6) : 0; const sh = shakeT > 0 && shakeT < 1.5 ? min(1, shakeT / .22) * min(1, (1.5 - shakeT) / .5) : 0;
+  if (!still && T > blinkAt) { blinkT = 0; blinkAt = T + (Math.random() < .2 ? .32 : rnd(1.8, 5)) } blinkT += dt; const bl = blinkT < .08 ? blinkT / .08 : max(0, 1 - max(0, blinkT - .12) / .12);
+  breath += dt / (now.sniff > .3 ? 1.5 : now.curl > .5 ? 4.4 : 2.9); const br = still ? 0 : sin(breath * 2 * PI) * (1 + now.curl), sn = now.sniff * (sin(T * 21) * .012 + sin(T * 1.7) * .05);
+  live.uL.value = max(bl, cr * .55, sh > .2 ? 1 : 0, ease(max(0, min(1, now.curl * 2.5 - 1.4)))); const wk = live.uW.value; live.uH.value.set(now.yaw + now.sniff * sin(T * 1.1) * .16 - wk.z * .03 * cos(wk.w - .6), now.pitch + wk.z * .012 * cos(2 * wk.w - 1.6) + sn + br * .008 - cr * (.12 + .012 * sin(T * 40)), now.roll); live.uB.value.set(.016 * br + .02 * cr, now.sway + wg * .025 * sin(T * 10 + .8), sh * .3, shakeT * 2 * PI * 4.6); live.uP.value.set(now.pa, now.pb) }
+const clock = new THREE.Clock();
+$('msg').textContent = '毛並みを整えています…'; await gl.compileAsync(scene, cam); clock.getDelta();      // 描画プログラムを同時に準備する
+gl.setAnimationLoop(() => { const raw = clock.getDelta(), dt = min(.05, raw); pace(raw); T += dt; move(dt);
+  if (!still) for (const g of Object.values(rigs)) { g.rotation.set(0, 0, 0); for (const m of g.motion) { const u = (T / m.period + (m.phase ?? 0)) % 1, a = m.amp * (m.pulse ? exp(-(((u - .5) * m.period / .06) ** 2)) : sin(u * 2 * PI)); g.rotation.x += a * m.axis[0]; g.rotation.y += a * m.axis[1]; g.rotation.z += a * m.axis[2] } }
+  { const w = live.uW.value, r = rigs.tail.rotation; if (still) r.set(0, 0, 0); r.x += w.z * (.4 + .015 * cos(2 * w.w)) + .34 * live.uC.value + .22 * hop(jumpT)[2]; r.y += w.z * .1 * cos(w.w - 4.2) + (wagT < 3 ? min(1, wagT / .3) * min(1, (3 - wagT) / .6) * .36 * sin(T * 10) : 0) }
+  if (auto) { tour += dt; rest = held ? 0 : rest + dt; const u = tour / LAP % 1, k = .5 - .5 * cos(u * 2 * PI), q = 1 - exp(-dt * 2.5 * max(0, min(1, (rest - 1.5) / 3))), C = live.uC.value;      // 視点: 高く遠い所から3周しながら顔の前まで降り、また3周目で離れるらせん
+    const s = new THREE.Spherical().setFromVector3(cam.position.clone().sub(orb.target)), y = FACE.y + (NAP.y - FACE.y) * C - 1.1 * live.uW.value.z; s.theta += atan2(sin(.58 + (u - .5) * 6 * PI - s.theta), cos(.58 + (u - .5) * 6 * PI - s.theta)) * q; s.phi += (1.18 - .27 * cos(u * 2 * PI) - .15 * C - s.phi) * q; s.radius += (far * (1 - .45 * k) - s.radius) * q;
+    orb.target.lerp(MID.clone().lerp(FACE.clone().lerp(NAP, C).setY(y), .6 * k), q); cam.position.setFromSpherical(s).add(orb.target) }
+  if (aim) { const q = 1 - exp(-dt * 5), g = near ? FACE.clone().lerp(NAP, live.uC.value).setY(FACE.y + (NAP.y - FACE.y) * live.uC.value - 1.25 * live.uW.value.z + hop(jumpT)[1] * .8) : MID, o = cam.position.clone().sub(orb.target), l = o.length(), w = aim === 2 ? l : near ? far * (.36 + .08 * live.uC.value) : far;      // 2 = 距離は手で決めたまま、顔だけ追う
+    orb.target.lerp(g, q); o.setLength(l + (w - l) * q); cam.position.copy(orb.target).add(o); if (!near && orb.target.distanceTo(g) < .004 && abs(l - w) < .02) aim = 0 }
+  if (turn !== null) { const s = new THREE.Spherical().setFromVector3(cam.position.clone().sub(orb.target)); let k = (turn - s.theta) % (2 * PI); if (k > PI) k -= 2 * PI; if (k < -PI) k += 2 * PI; const q = 1 - exp(-dt * 6); s.theta += k * q; s.phi += (1.45 - .22 * live.uC.value - s.phi) * q; cam.position.setFromSpherical(s).add(orb.target); if (abs(k) < .003) turn = null }
+  orb.update(dt); gl.render(scene, cam); if (gl.domElement.style.visibility) { gl.domElement.style.visibility = ''; $('msg').remove(); window.ready = performance.now() } });
+</script></body></html>
