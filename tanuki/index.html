@@ -24,10 +24,22 @@ button:focus-visible{outline:3px solid #e07a1f;outline-offset:2px}button[aria-pr
 #coat{position:fixed;z-index:1;top:16px;left:0;right:0;display:flex;justify-content:center}#coat button:first-child{border-radius:23px 0 0 23px;border-right-width:1px}#coat button:last-child{border-radius:0 23px 23px 0;border-left-width:1px}
 @media(max-width:900px){nav i:not(.s){width:100%}}
 @media(max-width:480px){nav{gap:6px;padding:0 8px}nav{gap:5px;padding:0 4px}nav i.s{width:100%}button{padding:0 8px;font-size:15px;white-space:nowrap}}
+#alt{position:fixed;left:0;right:0;top:50%;margin:56px 0 0;text-align:center}#alt a{display:inline-block;padding:10px 18px;color:var(--ink)}
 </style>
+<script>
+// 3Dを表示できない端末は、動画のページへ送る
+(function () {
+  var gone = false, go = function () { if (!gone && !window.ready) { gone = true; location.replace('movie.html?auto') } }, S = window.HTMLScriptElement, ok = false;
+  try { ok = !!(S && S.supports && S.supports('importmap') && document.createElement('canvas').getContext('webgl2')) } catch (e) {}
+  if (!ok) return go();
+  addEventListener('error', function (e) { if (e.target === window || (e.target && e.target.tagName === 'SCRIPT')) go() }, true); addEventListener('unhandledrejection', go);
+  addEventListener('webglcontextlost', function () { gone = true; location.replace('movie.html?auto') }, true);
+})();
+</script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","orbit":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/controls/OrbitControls.js"}}</script>
 </head><body>
 <p id="msg">読み込んでいます… <span id="pc"></span></p>
+<p id="alt"><a href="movie.html">動画で見る</a></p>
 <div id="coat" role="group" aria-label="季節"><button data-c="0" aria-pressed="false">夏</button><button data-c="1" aria-pressed="true">冬</button></div>
 <nav><button id="auto" aria-pressed="true">オート</button><button id="spin" aria-pressed="false">回す</button><button data-a=".58" data-f="1">顔</button><button data-a=".12">前</button><button data-a="1.5708">横</button><button data-a="3.1416">後ろ</button><i></i><button id="walk" aria-pressed="false">歩く</button><button id="jump">ジャンプ</button><button id="curl" aria-pressed="false">丸くなる</button><i class="s"></i><button id="shake">ぶるぶる</button><button id="wag">しっぽ</button><button id="cry">鳴く</button><button id="eat">いも</button></nav>
 <script type="module">
@@ -366,5 +378,5 @@ gl.setAnimationLoop(() => { const raw = clock.getDelta(), dt = min(.05, raw); pa
   if (aim) { const q = 1 - exp(-dt * 5), g = near ? FACE.clone().lerp(NAP, live.uC.value).setY(FACE.y + (NAP.y - FACE.y) * live.uC.value - 1.25 * live.uW.value.z + hop(jumpT)[1] * .8) : MID, o = cam.position.clone().sub(orb.target), l = o.length(), w = aim === 2 ? l : near ? far * (.36 + .08 * live.uC.value) : far;      // 2 = 距離は手で決めたまま、顔だけ追う
     orb.target.lerp(g, q); o.setLength(l + (w - l) * q); cam.position.copy(orb.target).add(o); if (!near && orb.target.distanceTo(g) < .004 && abs(l - w) < .02) aim = 0 }
   if (turn !== null) { const s = new THREE.Spherical().setFromVector3(cam.position.clone().sub(orb.target)); let k = (turn - s.theta) % (2 * PI); if (k > PI) k -= 2 * PI; if (k < -PI) k += 2 * PI; const q = 1 - exp(-dt * 6); s.theta += k * q; s.phi += (1.45 - .22 * live.uC.value - s.phi) * q; cam.position.setFromSpherical(s).add(orb.target); if (abs(k) < .003) turn = null }
-  orb.update(dt); gl.render(scene, cam); if (gl.domElement.style.visibility) { gl.domElement.style.visibility = ''; $('msg').remove(); window.ready = performance.now() } });
+  orb.update(dt); gl.render(scene, cam); if (gl.domElement.style.visibility) { gl.domElement.style.visibility = ''; $('msg').remove(); $('alt').remove(); window.ready = performance.now() } });
 </script></body></html>
