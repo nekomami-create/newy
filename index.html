@@ -39,20 +39,29 @@ button.main{background:#a81e31;border-color:#a81e31;color:#fff}
 button.main:hover{background:#8b1527}
 button[aria-pressed=true]{background:#22305c;color:#fffaf0}
 #credit{position:fixed;z-index:1;left:0;right:0;bottom:6px;width:max-content;margin:0 auto;padding:0 10px;border-radius:9px;background:#fffaf0;font-size:12px;line-height:18px;pointer-events:none}
+#door{position:fixed;z-index:2;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;transition:opacity .35s}
+#door[hidden]{display:none}
+#start{min-height:84px;padding:0 46px;border:3px solid #ffe2a0;border-radius:44px;background:#a81e31;color:#fff;font-size:38px;box-shadow:0 0 0 0 #ffd98a99;animation:call 1.8s ease-out infinite}
+#start:hover{background:#c22a40}
+#start:focus-visible{outline-color:#fff}
+#door p{margin:0;padding:3px 14px;border-radius:14px;background:#1a1626cc;color:#ffeccb;font-size:14px}
+@keyframes call{to{box-shadow:0 0 0 26px #ffd98a00}}
+@media(prefers-reduced-motion:reduce){#start{animation:none}}
+.wait nav,.wait h1{visibility:hidden}
 #msg{position:fixed;inset:40% 16px auto;text-align:center}
 @media(max-width:520px){button{padding:0 13px;font-size:15px}nav{gap:6px}}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","orbit":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/controls/OrbitControls.js"}}</script>
-</head><body>
+</head><body class="wait">
 <h1 id="cap" aria-label="あけましておめでとう 今年も宜しくお願いします"></h1>
 <p id="msg">ねこを読み込んでいます… <span id="pc"></span></p>
+<div id="door" hidden><button id="start">Start!</button><p>♪ 音が出るよ！</p></div>
 <nav>
  <button class="main" id="greet">あいさつする</button><button id="wave">手をふる</button>
- <button id="spin" aria-pressed="true">自動で回す</button>
+ <button id="spin" aria-pressed="true">自動で回す</button><button id="bgm" aria-pressed="true">音楽</button>
  <button data-a="0">前</button><button data-a="1.5708">横</button><button data-a="3.1416">後ろ</button>
 </nav>
 <p id="credit">声：VOICEVOX:雀松朱司</p>
-<audio id="voice" src="greeting.wav" preload="auto"></audio>
 <script type="module">
 // ねこの形・毛・光は Blender で作り、cat.json(目次) と shape.json(中身。base64) に書き出したもの。作り方は blender/web.py
 import * as THREE from 'three';
@@ -87,7 +96,8 @@ const arr = (T, [o, n]) => new T(B, o, n), att = (T, r, k, norm = false) => new 
 
 // ---------- 見た目の計算（Blender の空と4つのライトに合わせる） ----------
 const G = { t: { value: 0 }, bend: { value: new THREE.Vector4() }, bow: { value: 0 }, wag: { value: .2 }, jaw: { value: 0 }, lift: { value: 0 }, px: { value: .001 }, thick: { value: 1 }, dim: { value: 1 }, rv: { value: 99 } };
-let intro = still ? -1 : 0; // 開いたときの、光の粒が集まってねこになる演出の時刻。-1 は終わり
+const HOLD = .35; let waiting = true, intro = still ? -1 : HOLD; // 開いたときの、光の粒が集まってねこになる演出の時刻。-1 は終わり
+let hello = -1, back = false, touched = false; // hello=自動のあいさつまでの残り秒 back=あいさつ後にまた回す touched=見る人が向きを変えた
 const STAGE = new Set(['snow', 'stone', 'bamboo', 'cut', 'berry']), swap = [];
 const NOISE = `float h3(vec3 p) { p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float ns(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f); return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y), mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + 1.), f.x), f.y), f.z); }
@@ -270,11 +280,11 @@ function gather() {
     for (let h = 0; h < GHOST; h++) { const o = i * GHOST + h; e.toArray(aim, o * 3); seed.set(s, o * 4); rest[o * 2] = hope(y) + (s[1] - .5) * .35; rest[o * 2 + 1] = h / GHOST; for (let k = 0; k < 3; k++) col[o * 3 + k] = .7 * g[k] + .3 * cc(k) }
   }
   const g = new THREE.BufferGeometry(); for (const [k, a, m] of [['position', aim, 3], ['seed', seed, 4], ['rest', rest, 2], ['tint', col, 3]]) g.setAttribute(k, new THREE.BufferAttribute(a, m));
-  dust = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: { it: { value: 0 }, unit: { value: 1 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, vertexShader: `
-uniform float it, unit; attribute vec4 seed; attribute vec2 rest; attribute vec3 tint; varying vec4 vC;
+  dust = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: { drift: { value: 0 }, it: { value: 0 }, unit: { value: 1 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, vertexShader: `
+uniform float it, unit, drift; attribute vec4 seed; attribute vec2 rest; attribute vec3 tint; varying vec4 vC;
 void main() {
-  float t = it - rest.y * .042, go = max(-.6, rest.x - 1. - .9 * seed.x), e = clamp((t - go) / (rest.x - go), 0., 1.), q = 1. - e * e * (3. - 2. * e), a = 6.283 * seed.z + (2.6 + 2. * seed.w) * (1. - q) + .5 * t, r = q * (2.5 + 8.5 * seed.y);
-  vec3 p = position + vec3(r * cos(a), q * (9. * fract(seed.w * 7.) - 3.5), r * sin(a));
+  float t = it - rest.y * .042, go = max(-.6, rest.x - 1. - .9 * seed.x), e = clamp((t - go) / (rest.x - go), 0., 1.), q = 1. - e * e * (3. - 2. * e), a = 6.283 * seed.z + (2.6 + 2. * seed.w) * (1. - q) + .5 * t + drift, r = q * (2.5 + 8.5 * seed.y);
+  vec3 p = position + vec3(r * cos(a), q * (9. * fract(seed.w * 7.) - 3.5 + .5 * sin(drift * 3. + 30. * seed.x)), r * sin(a));
   float w = smoothstep(-.05, .5, t - max(go, 0.)) * (1. - smoothstep(.02, .38, t - rest.x)) * (.8 + .4 * sin(t * 13. + 40. * seed.w)), b = it - 2.6; // 姿がそろったら一部がはじけて消える
   if (b > 0.) { float o = 1. - exp(-3. * b); p = position + vec3(position.x, .5 * (position.y - 8.), position.z) * .4 * o + (seed.xyz - .5) * 3. * o + vec3(0., .5 * b, 0.); w = step(seed.x, .22) * step(rest.y, .01) * smoothstep(0., .06, b) * pow(max(0., 1. - b / (.35 + .6 * seed.y)), 1.5) * (.9 + .5 * sin(it * 15. + 40. * seed.w)); }
   float big = seed.w < .72 ? 1. : seed.w < .95 ? 1.9 : 3.6; vC = vec4(tint, max(0., w) * (b > 0. ? .55 : .095) * (1.15 - .15 * big)); vec4 m = viewMatrix * vec4(p, 1.); gl_Position = projectionMatrix * m; gl_PointSize = max(2., .13 * big * unit / -m.z);
@@ -284,9 +294,11 @@ void main() {
 }
 function rise(dt) {
   if (!dust) { gather(); $('cap').style.opacity = 0 } intro += dt; const t = intro; if (t >= LEN) return calmDown();
+  if (!touched) { const o = new THREE.Spherical().setFromVector3(cam.position.clone().sub(orb.target)); o.theta = -.4 + .28 * ss(0, LEN, t); cam.position.setFromSpherical(o).add(orb.target) }
+  if (waiting) dust.material.uniforms.drift.value = .22 * T;
   dust.material.uniforms.it.value = t; dust.material.uniforms.unit.value = 1 / G.px.value; G.rv.value = -1 + 18 * (t - RISE[0] - .06) / (RISE[1] - RISE[0]) - 1; const k = ss(1.3, 2.9, t); G.dim.value = .07 + .93 * k * k; snow.material.color.set(0xfff4f0).multiplyScalar(.3 + .7 * k);
 }
-function calmDown() { if (intro < 0) return; intro = -1; $('cap').style.opacity = ''; for (const [o, m] of swap) o.material = m; swap.length = 0; G.rv.value = 99; G.dim.value = 1; snow.material.color.set(0xfff4f0); if (dust) { scene.remove(dust); dust.geometry.dispose(); dust.material.dispose(); dust = null } }
+function calmDown() { if (intro < 0) return; intro = -1; hello = 1; for (const [o, m] of swap) o.material = m; swap.length = 0; G.rv.value = 99; G.dim.value = 1; snow.material.color.set(0xfff4f0); if (dust) { scene.remove(dust); dust.geometry.dispose(); dust.material.dispose(); dust = null } }
 
 // ---------- 操作 ----------
 const orb = new OrbitControls(cam, gl.domElement); orb.enablePan = false; orb.enableDamping = true; orb.minPolarAngle = .35; orb.maxPolarAngle = 1.62; orb.autoRotateSpeed = 1.6; orb.target.set(0, 7.5, 0);
@@ -297,10 +309,10 @@ function fit() {
   if (dir.length() < .1 || !fit.done) dir.set(-.32, .1, 1); fit.done = 1; cam.position.copy(orb.target).addScaledVector(dir.normalize(), d); orb.minDistance = d * .28; orb.maxDistance = d * 1.4;
 }
 fit(); addEventListener('resize', fit);
-const spin = on => { orb.autoRotate = on; $('spin').setAttribute('aria-pressed', on) }; spin(!still);
-$('spin').onclick = () => { turn = null; spin(!orb.autoRotate) };
-gl.domElement.addEventListener('pointerdown', () => { turn = null; spin(false) });
-document.querySelectorAll('[data-a]').forEach(b => b.onclick = () => { spin(false); turn = +b.dataset.a });
+const spin = on => { orb.autoRotate = on; $('spin').setAttribute('aria-pressed', on) }; spin(!still && intro < 0);
+$('spin').onclick = () => { touched = true; back = false; turn = null; spin(!orb.autoRotate) };
+gl.domElement.addEventListener('pointerdown', () => { touched = true; back = false; turn = null; spin(false) });
+document.querySelectorAll('[data-a]').forEach(b => b.onclick = () => { touched = true; back = false; spin(false); turn = +b.dataset.a });
 const goFront = () => { spin(false); turn = -.12 };
 
 const MORA = [[0.15,0.241,1.0],[0.327,0.389,0.62],[0.433,0.514,1.0],[0.584,0.634,0.28],[0.662,0.731,0.62],[0.731,0.808,0.75],[0.869,0.923,0.62],[0.959,1.022,0.62],[1.113,1.203,0.75],[1.203,1.361,0.4],[1.761,1.799,0.75],[1.86,1.913,0.75],[2.014,2.05,0.28],[2.09,2.154,0.75],[2.204,2.265,0.75],[2.306,2.369,0.75],[2.447,2.5,0.28],[2.547,2.606,0.4],[2.606,2.677,0.75],[2.717,2.789,0.62],[2.841,2.918,1.0],[2.918,2.971,0.35],[3.071,3.1,0.28],[3.14,3.212,1.0],[3.353,3.443,0.15]];
@@ -308,13 +320,32 @@ const CAPS = [[["あ",0.15],["け",0.327],["ま",0.433],["し",0.584],["て",0.6
 // END=話し終わり。LATE=話し終わりに合わせておじぎと笑顔をずらす量
 const END = MORA.at(-1)[1], LATE = END - 1.356, LINE2 = CAPS[1][0][1] - .12;
 $('cap').innerHTML = CAPS.map(l => `<div>${l.map(c => `<span>${c[0]}</span>`).join('')}</div>`).join(''); const lines = [...$('cap').children];
-const clock = new THREE.Clock(); let T = 0, talk = 99, wav = 99, lips = 0, sway = 0; const voice = $('voice');
-$('greet').onclick = () => { calmDown(); goFront(); talk = 0; wav = 99; voice.currentTime = 0; voice.play().catch(() => {}) };
-$('wave').onclick = () => { calmDown(); goFront(); wav = 0 };
+const clock = new THREE.Clock(); let T = 0, talk = 99, wav = 99, lips = 0, sway = 0; 
+// ---------- 音（声・光の音・曲。曲は make_bgm.py で作った、くり返しの曲） ----------
+const AC = window.AudioContext || window.webkitAudioContext, SND = {}, LOOP = 43.63636363636363; let ac = null, tune = null, musicOn = true, duck = false;
+const raw = Object.fromEntries(['greeting.wav', 'bgm.mp3', 'kira.mp3'].map(n => { const p = get(n).then(r => r.arrayBuffer()); p.catch(() => {}); return [n, p] }));
+const sound = n => SND[n] ??= raw[n].then(b => new Promise((ok, no) => ac.decodeAudioData(b, ok, no)));
+const blendSound = () => { if (tune) tune.gain.setTargetAtTime(!musicOn ? 0 : duck ? .16 : .42, ac.currentTime, duck ? .12 : .5) };
+const voice = { src: null, at: 0, want: 0, get paused() { return !this.src }, get currentTime() { return ac.currentTime - this.at },
+  stop() { if (this.src) { this.src.onended = null; this.src.stop(); this.src = null } },
+  async play() { if (!ac) return; this.stop(); const id = ++this.want, b = await sound('greeting.wav'); if (id !== this.want) return; const s = this.src = ac.createBufferSource(); s.buffer = b; s.connect(ac.destination); s.onended = () => { if (this.src === s) this.src = null }; this.at = ac.currentTime; s.start() } };
+async function openSound() {
+  if (!AC) return; ac = new AC(); ac.resume(); const born = ac.currentTime; for (const n in raw) sound(n).catch(() => {});
+  if (!still) sound('kira.mp3').then(b => { const late = max(0, ac.currentTime - born); if (late < 1) { const s = ac.createBufferSource(), g = ac.createGain(); g.gain.value = .5; s.buffer = b; s.connect(g).connect(ac.destination); s.start(0, late) } }).catch(() => {});
+  const b = await sound('bgm.mp3'), s = ac.createBufferSource(); tune = ac.createGain(); tune.gain.value = 0; s.buffer = b; s.loop = true; s.loopStart = .5; s.loopEnd = .5 + LOOP; s.connect(tune).connect(ac.destination); s.start(ac.currentTime + (still ? 0 : .4)); blendSound();
+}
+const wake = () => { if (ac) document.hidden ? ac.suspend() : ac.resume() }; document.addEventListener('visibilitychange', wake); addEventListener('pointerdown', () => { if (ac && ac.state !== 'running') ac.resume() });
+$('bgm').onclick = () => { musicOn = !musicOn; $('bgm').setAttribute('aria-pressed', musicOn); blendSound() };
+$('start').onclick = () => { if (!waiting) return; waiting = false; orb.enabled = true; openSound().catch(() => {}); document.body.className = ''; $('door').style.opacity = 0; $('door').style.pointerEvents = 'none'; setTimeout(() => $('door').hidden = true, 400); if (still) hello = 1; seen = 0 };
+orb.enabled = false;
+
+const greet = () => { $('cap').style.opacity = ''; talk = 0; wav = 99; voice.play().catch(() => {}) };
+$('greet').onclick = () => { calmDown(); hello = -1; back = false; goFront(); greet() };
+$('wave').onclick = () => { calmDown(); hello = -1; back = false; $('cap').style.opacity = ''; goFront(); wav = 0 };
 
 // 重い端末では毛の本数と解像度を下げる
 let level = 0, slow = 0, seen = 0;
-function pace(raw) { if (intro >= 0 || raw > .25 || ++seen < 20) return; slow += (raw - slow) * .05; if (seen > 70 && slow > .030 && level < 3) { level++; seen = 0; slow = 0; const k = [1, .6, .4, .25][level]; ratio = min(devicePixelRatio, [2, 1.5, 1.25, 1][level]); for (const f of furs) f.g.instanceCount = max(1, f.n * k | 0); G.thick.value = k ** -.45; const p = cam.position.clone(); fit(); cam.position.copy(p) } }
+function pace(raw) { if (waiting || intro >= 0 || raw > .25 || ++seen < 20) return; slow += (raw - slow) * .05; if (seen > 70 && slow > .030 && level < 3) { level++; seen = 0; slow = 0; const k = [1, .6, .4, .25][level]; ratio = min(devicePixelRatio, [2, 1.5, 1.25, 1][level]); for (const f of furs) f.g.instanceCount = max(1, f.n * k | 0); G.thick.value = k ** -.45; const p = cam.position.clone(); fit(); cam.position.copy(p) } }
 
 // ---------- 動き ----------
 function tick() {
@@ -334,8 +365,11 @@ function tick() {
   if (m) { for (let i = 0; i < NS; i++) { sp[i * 3 + 1] -= dt * (.8 + i % 5 * .18); sp[i * 3] += dt * .3 * sin(T + i); if (sp[i * 3 + 1] < 0) sp[i * 3 + 1] = 20 } snow.geometry.attributes.position.needsUpdate = true }
   const now = talk > LINE2 && late < 3.6 ? 1 : 0; lines.forEach((l, i) => { l.hidden = i !== now; [...l.children].forEach((c, k) => c.classList.toggle('off', talk < CAPS[i][k][1])) });
   if (turn !== null) { const o = cam.position.clone().sub(orb.target), s = new THREE.Spherical().setFromVector3(o); let k = (turn - s.theta) % (2 * PI); if (k > PI) k -= 2 * PI; if (k < -PI) k += 2 * PI; s.theta += k * (1 - exp(-dt * 6)); s.phi += (1.48 - s.phi) * (1 - exp(-dt * 6)); cam.position.setFromSpherical(s).add(orb.target); if (abs(k) < .003) turn = null }
-  if (intro >= 0) rise(dt);
-  orb.update(dt); gl.render(scene, cam); if (gl.domElement.style.opacity) { gl.domElement.style.opacity = ''; $('msg').remove() }
+  if (duck !== (talk < END + .2)) { duck = !duck; blendSound() }
+  if (intro >= 0) rise(waiting ? 0 : dt);
+  else if (hello > 0 && (hello -= dt) <= 0) { if (!touched) { goFront(); back = true } greet() }
+  if (back && talk > LATE + 3.6 && talk < 90) { back = false; spin(true) }
+  orb.update(dt); gl.render(scene, cam); if (gl.domElement.style.opacity) { gl.domElement.style.opacity = ''; $('msg').remove(); $('door').hidden = false }
 }
 gl.setAnimationLoop(tick);
 </script></body></html>
