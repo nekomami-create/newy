@@ -23,8 +23,10 @@ body{margin:0;overflow:hidden;color:#2b1c33;font:500 16px/1.5 "Zen Maru Gothic",
  background:linear-gradient(#d3a07a,#cdb58a 40%,#b9b9bf 60%,#a9b2c4)}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
 canvas:active{cursor:grabbing}
+canvas{transition:opacity .5s}
 h1{position:fixed;z-index:1;left:0;right:0;top:14px;margin:0;text-align:center;pointer-events:none;
  font:400 clamp(30px,7.6vw,52px)/1.1 "Yuji Syuku","Yu Mincho",serif;color:#a81e31;-webkit-text-stroke:7px #fffaf0;paint-order:stroke fill}
+h1{transition:opacity .4s}
 h1 span{display:inline-block;transition:transform .16s cubic-bezier(.3,2,.5,1),opacity .1s}
 h1 div+div{font-size:.84em;line-height:1.31}
 h1 [hidden]{display:none}
@@ -66,7 +68,7 @@ const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(28, 1, .5, 30
 let gl;
 try { gl = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' }) }
 catch (e) { $('msg').textContent = 'この端末では3D表示（WebGL）が使えないようです。'; throw e }
-gl.domElement.style.visibility = 'hidden'; document.body.prepend(gl.domElement);
+gl.domElement.style.opacity = 0; document.body.prepend(gl.domElement);
 
 // ---------- 読み込み ----------
 const get = async (u, n = 3) => { try { const r = await fetch(u); if (!r.ok) throw Error(u + ' ' + r.status); return r } catch (e) { if (n < 2) throw e; await new Promise(r => setTimeout(r, 500)); return get(u, n - 1) } };
@@ -84,7 +86,13 @@ try { [J, B] = await load() } catch (e) { $('msg').textContent = 'ねこを読�
 const arr = (T, [o, n]) => new T(B, o, n), att = (T, r, k, norm = false) => new THREE.BufferAttribute(arr(T, r), k, norm), ins = (T, r, k, norm = false) => new THREE.InstancedBufferAttribute(arr(T, r), k, norm);
 
 // ---------- 見た目の計算（Blender の空と4つのライトに合わせる） ----------
-const G = { t: { value: 0 }, bend: { value: new THREE.Vector4() }, bow: { value: 0 }, wag: { value: .2 }, jaw: { value: 0 }, lift: { value: 0 }, px: { value: .001 }, thick: { value: 1 } };
+const G = { t: { value: 0 }, bend: { value: new THREE.Vector4() }, bow: { value: 0 }, wag: { value: .2 }, jaw: { value: 0 }, lift: { value: 0 }, px: { value: .001 }, thick: { value: 1 }, dim: { value: 1 }, rv: { value: 99 } };
+let intro = still ? -1 : 0; // 開いたときの、光の粒が集まってねこになる演出の時刻。-1 は終わり
+const STAGE = new Set(['snow', 'stone', 'bamboo', 'cut', 'berry']), swap = [];
+const NOISE = `float h3(vec3 p) { p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float ns(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f); return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y), mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + 1.), f.x), f.y), f.z); }
+uniform float rv; float edge(vec3 p) { return rv - p.y - 3.2 * (ns(p * 1.5) - .5) - 1.2 * (ns(p * 5.) - .5); }
+vec3 glow(float e) { return vec3(.95, .5, .16) * exp(-e * e * 1.6); }`;
 const COMMON = `
 uniform float t, bow, wag, jaw, lift; uniform vec4 bend;
 #define Q ${(1 / J.q).toFixed(8)}
@@ -107,6 +115,7 @@ vec3 warp(vec3 p, float aux) {
 #endif
 }`;
 const LOOK = `
+uniform float dim;
 vec3 sky(vec3 d, float r) {
   float e = clamp((d.y * (1. - .5 * r) + .35) / 1.1, 0., 1.);
   vec3 c = mix(vec3(.515,.597,.775), vec3(.761,.672,.672), smoothstep(0., .27, e)); c = mix(c, vec3(1.,.672,.262), clamp((e - .27) / .09, 0., 1.)); c = mix(c, vec3(.956,.392,.138), clamp((e - .36) / .14, 0., 1.)); c = mix(c, vec3(.515,.287,.413), clamp((e - .5) / .22, 0., 1.));
@@ -117,6 +126,7 @@ const vec3 L1 = vec3(-.457,.457,.762), L2 = vec3(.873,-.134,.470), L3 = vec3(-.4
 vec3 env(vec3 d, float r) { return sky(d, r) + lamp(d, L1, .0296, vec3(30., 24.2, 17.3), r) + lamp(d, L2, .116, vec3(2.27, 2.6, 3.93), r) + lamp(d, L3, .033, vec3(45.8, 22.5, 7.1), r) + lamp(d, L4, .0378, vec3(22.9, 14., 8.), r); }
 // Blender の AgX (Medium High Contrast) に合わせた色の仕上げ
 void show(vec3 c) {
+  c *= mix(vec3(.75, .95, 1.35), vec3(1.), dim) * dim;
   c = mat3(.6274,.0691,.0164, .3293,.9195,.0880, .0433,.0113,.8956) * c; c = mat3(.856627,.137319,.111898, .095121,.761242,.076799, .048252,.101439,.811302) * c;
   c = clamp((log2(max(c, 1e-10)) + 12.47393) / 16.5, 0., 1.); c = clamp(.6 + (c - .6) * 1.25, 0., 1.); vec3 x = c * c, y = x * x;
   c = pow(max(15.5 * y * x - 40.14 * y * c + 31.96 * y - 6.868 * x * c + .4298 * x + .1191 * c - .00232, 0.), vec3(1.15)); c = mix(vec3(dot(c, vec3(.2126, .7152, .0722))), c, .9);
@@ -124,11 +134,11 @@ void show(vec3 c) {
   gl_FragColor = vec4(mix(c * 12.92, 1.055 * pow(max(c, 1e-6), vec3(1. / 2.4)) - .055, step(.0031308, c)), 1.); }`;
 const IRR = `#define IM ${J.irr.toFixed(5)}\n`;
 const mats = {}, both = new Set(['kimono', 'haori', 'sleeve', 'skin', 'pink', 'obi', 'maw', 'bamboo', 'straw', 'snow', 'tabi']);
-function material(name, rig) {
-  const key = name + rig; if (mats[key]) return mats[key];
+function material(name, rig, rise = false) {
+  const key = name + rig + rise; if (mats[key]) return mats[key];
   const p = J.par[name], d = { ['R_' + rig]: 1 }, u = { ...G, base: { value: lin(p.col) } }, f = v => (+v).toFixed(4), cloth = { kimono: [1800, 1800], haori: [1600, 1600], sleeve: [900, 900] }[name];
   if (cloth) { d.CLOTH = 1; u.tex = { value: TEX[name] }; u.gold = { value: TEX[name + '_gold'] } } else if (name === 'eye') d.EYE = 1; else if (p.attr) d.COL = 1;
-  if (p.bump) d.BUMP = 1; if (p.emit) d.EMIT = 1; if (name === 'skin') d.SKIN = 1;
+  if (p.bump) d.BUMP = 1; if (p.emit) d.EMIT = 1; if (name === 'skin') d.SKIN = 1; if (rise) d.RISE = 1;
   return mats[key] = new THREE.ShaderMaterial({ defines: d, uniforms: u, side: both.has(name) ? THREE.DoubleSide : THREE.FrontSide,
     vertexShader: COMMON + `
 attribute vec4 pos, nor, irr, irr2, tint; varying vec3 vN, vW, vI, vC, vR; varying vec2 vU;
@@ -139,11 +149,13 @@ void main() { vec3 p = pos.xyz * Q; vR = p; p = warp(p, pos.w); vec3 n = nor.xyz
   vN = mat3(modelMatrix) * n; vI = LIT; vU = uv; vC = tint.rgb; vec4 w = modelMatrix * vec4(p, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: IRR + LOOK + `
 uniform vec3 base; uniform sampler2D tex, gold; varying vec3 vN, vW, vI, vC, vR; varying vec2 vU;
-float h3(vec3 p) { p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
-float ns(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f); return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y), mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + 1.), f.x), f.y), f.z); }
+${NOISE}
 vec3 toLin(vec3 c) { return pow(c, vec3(2.2)); }
 void main() {
   vec3 N = normalize(vN), E = normalize(cameraPosition - vW), I = vI * vI * IM, C = base; float R = ${f(p.rough)}, M = ${f(p.metal)}, S = ${f(p.spec * .08)}, back = 0.;
+#ifdef RISE
+  float ed = edge(vR); if (dot(vR.xz, vR.xz) > (vR.y < 2.4 ? 9. : 99.)) ed = 99.; if (ed < 0.) discard;
+#endif
   if (!gl_FrontFacing) { N = -N; back = 1.; }
 #ifdef COL
   C = toLin(vC);
@@ -172,6 +184,9 @@ void main() {
   c = base * 2.2;
 #endif
   ${p.coat ? `c += env(reflect(-E, N), .12) * ${f(p.coat)} * (.04 + .96 * pow(1. - nv, 5.)) * occ;` : ''}
+#ifdef RISE
+  c += glow(ed) / dim;
+#endif
   show(c);
 }` });
 }
@@ -179,17 +194,21 @@ void main() {
 const blade = [], bi = [], SEG = [0, .34, .68]; SEG.forEach(v => blade.push(-1, v, 0, 1, v, 0)); blade.push(0, 1, 0);
 bi.push(0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4, 4, 5, 6);
 const furMat = rig => new THREE.ShaderMaterial({ defines: { ['R_' + rig]: 1 }, uniforms: G, side: THREE.DoubleSide,
-  vertexShader: COMMON + `
-attribute vec4 a, b, c, tint, irr, irr2; attribute vec3 off; uniform float px, thick; varying vec3 vC, vI, vT, vW; varying vec2 vS;
+  vertexShader: COMMON + NOISE + `
+attribute vec4 a, b, c, tint, irr, irr2; attribute vec3 off; uniform float px, thick; varying vec3 vC, vI, vT, vW, vG; varying vec2 vS;
 void main() { float s = position.y, e = 1. - s; vec3 A = a.xyz * Q + off, M = b.xyz * Q + off, Z = c.xyz * Q + off, p = warp(A * e * e + M * 2. * e * s + Z * s * s, a.w), T = mat3(modelMatrix) * ((M - A) * e + (Z - M) * s + 1e-5);
   vec4 w = modelMatrix * vec4(p, 1.); vec3 D = cameraPosition - w.xyz; float r = max(b.w * .32767 * thick * (1. - .55 * s * s), length(D) * px * .55); w.xyz += normalize(cross(T, D)) * r * position.x;
-  vC = pow(tint.rgb, vec3(2.2)); vec3 li = LIT; vI = li * li; vT = normalize(T); vS = vec2(s, tint.a); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  vC = pow(tint.rgb, vec3(2.2)); vec3 li = LIT; vI = li * li; vT = normalize(T); vS = vec2(s, tint.a); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; vG = vec3(0.);
+#ifndef R_static
+  if (rv < 50.) { float e2 = edge(A); vG = glow(e2) * .6; if (e2 < 0.) gl_Position = vec4(2., 2., 2., 1.); }
+#endif
+}`,
   fragmentShader: IRR + LOOK + `
-varying vec3 vC, vI, vT, vW; varying vec2 vS;
+varying vec3 vC, vI, vT, vW, vG; varying vec2 vS;
 vec3 kk(vec3 E, vec3 L, vec3 c) { float h = dot(vT, normalize(L + E)); return c * pow(max(0., 1. - h * h), 24.); }
 void main() { vec3 E = normalize(cameraPosition - vW), I = vI * IM, T = vT; float o = clamp(dot(I, vec3(.3333)) * 1.4, 0., 1.);
   vec3 c = vC * (I + .03) * mix(1., mix(.5, 1.22, vS.x), vS.y); c += o * o * mix(.3, 1., vS.x) * (.035 * kk(E, L1, vec3(2.8, 2.3, 1.6)) + .025 * kk(E, L2, vec3(.83, .95, 1.43)) + .02 * kk(E, L3, vec3(4.7, 2.3, .73)));
-  show(c); }` });
+  show(c + vG / dim); }` });
 
 // ---------- 組み立て（動く部分ごとに回転の中心を持たせる） ----------
 const PIV = 6.4, HP = 11.2, HC = 12.35, node = (pv, par, pp) => { const g = new THREE.Group(), k = new THREE.Group(); g.position.copy(pv).sub(pp); k.position.copy(pv).negate(); g.add(k); par.add(g); g.k = k; return g };
@@ -197,17 +216,18 @@ const O = V(0, 0, 0), world = new THREE.Group(); scene.add(world); world.k = wor
 const cp = V(0, PIV, 0), chest = node(cp, world, O), hp = V(0, HP, 0), head = node(hp, chest, cp);
 const ears = [-1, 1].map(s => node(V(s * 1.7, HC + 1.2, 0), head, hp)), arms = [-1, 1].map(s => node(V(s * 1.72, 9.2, 0), chest, cp)), hands = [-1, 1].map((s, i) => node(V(s * 1.85, 6.15, 0), arms[i], V(s * 1.72, 9.2, 0)));
 const rigs = { static: world, torso: world, tail: world, head, lidL: head, lidR: head, earL: ears[0], earR: ears[1], armL: arms[0], armR: arms[1], handL: hands[0], handR: hands[1] };
+const dress = (o, name, rig) => { o.material = material(name, rig); if (intro >= 0 && !STAGE.has(name)) { swap.push([o, o.material]); o.material = material(name, rig, true) } };
 const put = (rig, g, m) => { const o = new THREE.Mesh(g, m); o.frustumCulled = false; rigs[rig].k.add(o); return o };
 for (const m of J.mesh) {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', att(Int16Array, m.pos, 4)); // three が点の数を知るため
   const p = arr(Int16Array, m.pos), P = new Float32Array(p.length); for (let i = 0; i < p.length; i++) P[i] = i % 4 === 3 ? p[i] / 32767 : p[i];
   g.setAttribute('pos', new THREE.BufferAttribute(P, 4)); g.deleteAttribute('position'); g.setAttribute('nor', att(Int8Array, m.nor, 4, true)); g.setAttribute('irr', att(Uint8Array, m.irr, 4, true));
-  if (m.irr2) g.setAttribute('irr2', att(Uint8Array, m.irr2, 4, true)); if (m.uv) g.setAttribute('uv', att(Uint16Array, m.uv, 2, true)); if (m.col) g.setAttribute('tint', att(Uint8Array, m.col, 4, true)); g.setIndex(att(m.wide ? Uint32Array : Uint16Array, m.idx, 1)); put(m.rig, g, material(m.mat, m.rig));
+  if (m.irr2) g.setAttribute('irr2', att(Uint8Array, m.irr2, 4, true)); if (m.uv) g.setAttribute('uv', att(Uint16Array, m.uv, 2, true)); if (m.col) g.setAttribute('tint', att(Uint8Array, m.col, 4, true)); g.setIndex(att(m.wide ? Uint32Array : Uint16Array, m.idx, 1)); dress(put(m.rig, g, null), m.mat, m.rig);
 }
 const dyn = J.dyn.map(d => {
   const g = new THREE.BufferGeometry(), S = d.shapes.map(([p, n]) => [arr(Int16Array, p), arr(Int8Array, n)]), P = new THREE.BufferAttribute(new Float32Array(d.n * 4), 4), N = new THREE.BufferAttribute(new Float32Array(d.n * 4), 4);
   g.setAttribute('pos', P); g.setAttribute('nor', N); g.setAttribute('irr', att(Uint8Array, d.irr, 4, true)); if (d.col) g.setAttribute('tint', att(Uint8Array, d.col, 4, true)); g.setIndex(att(Uint16Array, d.idx, 1));
-  const mesh = put('head', g, material(d.mat, 'lid')); mesh.material.side = THREE.DoubleSide; return { ...d, S, P, N, mesh };
+  const mesh = put('head', g, null); dress(mesh, d.mat, 'lid'); for (const k of [false, true]) if (mats[d.mat + 'lid' + k]) mats[d.mat + 'lid' + k].side = THREE.DoubleSide; return { ...d, S, P, N, mesh };
 });
 const blend = (d, w) => { for (const [A, k] of [[d.P, 0], [d.N, 1]]) { const o = A.array; o.fill(0); for (const [i, f] of w) if (f) { const s = d.S[i][k]; for (let j = 0; j < o.length; j++) if (j % 4 < 3) o[j] += s[j] * f } A.needsUpdate = true } };
 const furs = J.fur.map(f => {
@@ -230,11 +250,43 @@ function mouth(o) {
   for (const d of dyn) if (d.kind === 'mouth') { d.mesh.visible = o > (d.mat === 'tooth' || d.mat === 'tongue' ? .16 : .02); if (d.mesh.visible) blend(d, w) }
 }
 // 空と雪
-const dome = new THREE.Mesh(new THREE.SphereGeometry(120, 32, 24), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, vertexShader: 'varying vec3 d; void main() { d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }', fragmentShader: IRR + LOOK + 'varying vec3 d; void main() { show(sky(normalize(d), 0.)); }' })); dome.renderOrder = -1; scene.add(dome);
+const dome = new THREE.Mesh(new THREE.SphereGeometry(120, 32, 24), new THREE.ShaderMaterial({ uniforms: G, side: THREE.BackSide, depthWrite: false, vertexShader: 'varying vec3 d; void main() { d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }', fragmentShader: IRR + LOOK + 'varying vec3 d; void main() { show(sky(normalize(d), 0.)); }' })); dome.renderOrder = -1; scene.add(dome);
 const NS = 220, sp = new Float32Array(NS * 3).map((_, i) => i % 3 === 1 ? Math.random() * 20 : (Math.random() - .5) * 26);
 for (let i = 0; i < NS; i++) if (Math.hypot(sp[i * 3], sp[i * 3 + 2]) < 5) { sp[i * 3] += 9 }
 const dot = document.createElement('canvas'); dot.width = dot.height = 32; { const c = dot.getContext('2d'); c.fillStyle = '#fff'; c.arc(16, 16, 14, 0, 7); c.fill() }
 const snow = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(sp, 3)), new THREE.PointsMaterial({ color: 0xfff4f0, size: .15, transparent: true, opacity: .9, depthWrite: false, toneMapped: false, map: new THREE.CanvasTexture(dot) })); snow.frustumCulled = false; scene.add(snow);
+
+// ---------- 光の粒が集まってねこになる（開いたとき1回だけ） ----------
+const LEN = 3.6, RISE = [.9, 2.6], hope = y => RISE[0] + (RISE[1] - RISE[0]) * (y + 1) / 18; let dust = null;
+function gather() {
+  world.updateMatrixWorld(true); const tri = [], area = []; let sum = 0; const v = [V(), V(), V()], e = V(), f = V();
+  for (const m of J.mesh) { if (STAGE.has(m.mat) || ['deep', 'collar'].includes(m.mat)) continue; const P = arr(Int16Array, m.pos), I = arr(m.wide ? Uint32Array : Uint16Array, m.idx), c = m.col && arr(Uint8Array, m.col), M = rigs[m.rig].k.matrixWorld, step = I.length > 60000 ? 9 : 3;
+    for (let i = 0; i < I.length; i += step) { for (let k = 0; k < 3; k++) v[k].fromArray(P, I[i + k] * 4).divideScalar(J.q); if (m.rig === 'static' && Math.hypot(v[0].x, v[0].z) > 3) continue; sum += e.subVectors(v[1], v[0]).cross(f.subVectors(v[2], v[0])).length() * step; area.push(sum); tri.push([P, I, i, c, M, J.par[m.mat].col]) } }
+  const N = 8000, GHOST = 8, n = N * GHOST, aim = new Float32Array(n * 3), seed = new Float32Array(n * 4), rest = new Float32Array(n * 2), col = new Float32Array(n * 3), R = Math.random, gold = [[1, .74, .36], [1, .88, .62], [1, .95, .92], [1, .62, .6]];
+  for (let i = 0; i < N; i++) {
+    const x = R() * sum; let a = 0, b = area.length - 1; while (a < b) { const m = a + b >> 1; area[m] < x ? a = m + 1 : b = m }
+    const [P, I, j, c, M, base] = tri[a]; let u = R(), w = R(); if (u + w > 1) { u = 1 - u; w = 1 - w } for (let k = 0; k < 3; k++) v[k].fromArray(P, I[j + k] * 4).divideScalar(J.q);
+    e.copy(v[0]).multiplyScalar(1 - u - w).addScaledVector(v[1], u).addScaledVector(v[2], w); const y = e.y; e.applyMatrix4(M); const q = R(), g = gold[q < .5 ? 0 : q < .8 ? 1 : q < .92 ? 2 : 3], s = [R(), R(), R(), R()], cc = k => (c ? c[I[j] * 4 + k] : base[k]) / 255;
+    for (let h = 0; h < GHOST; h++) { const o = i * GHOST + h; e.toArray(aim, o * 3); seed.set(s, o * 4); rest[o * 2] = hope(y) + (s[1] - .5) * .35; rest[o * 2 + 1] = h / GHOST; for (let k = 0; k < 3; k++) col[o * 3 + k] = .7 * g[k] + .3 * cc(k) }
+  }
+  const g = new THREE.BufferGeometry(); for (const [k, a, m] of [['position', aim, 3], ['seed', seed, 4], ['rest', rest, 2], ['tint', col, 3]]) g.setAttribute(k, new THREE.BufferAttribute(a, m));
+  dust = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: { it: { value: 0 }, unit: { value: 1 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, vertexShader: `
+uniform float it, unit; attribute vec4 seed; attribute vec2 rest; attribute vec3 tint; varying vec4 vC;
+void main() {
+  float t = it - rest.y * .042, go = max(-.6, rest.x - 1. - .9 * seed.x), e = clamp((t - go) / (rest.x - go), 0., 1.), q = 1. - e * e * (3. - 2. * e), a = 6.283 * seed.z + (2.6 + 2. * seed.w) * (1. - q) + .5 * t, r = q * (2.5 + 8.5 * seed.y);
+  vec3 p = position + vec3(r * cos(a), q * (9. * fract(seed.w * 7.) - 3.5), r * sin(a));
+  float w = smoothstep(-.05, .5, t - max(go, 0.)) * (1. - smoothstep(.02, .38, t - rest.x)) * (.8 + .4 * sin(t * 13. + 40. * seed.w)), b = it - 2.6; // 姿がそろったら一部がはじけて消える
+  if (b > 0.) { float o = 1. - exp(-3. * b); p = position + vec3(position.x, .5 * (position.y - 8.), position.z) * .4 * o + (seed.xyz - .5) * 3. * o + vec3(0., .5 * b, 0.); w = step(seed.x, .22) * step(rest.y, .01) * smoothstep(0., .06, b) * pow(max(0., 1. - b / (.35 + .6 * seed.y)), 1.5) * (.9 + .5 * sin(it * 15. + 40. * seed.w)); }
+  float big = seed.w < .72 ? 1. : seed.w < .95 ? 1.9 : 3.6; vC = vec4(tint, max(0., w) * (b > 0. ? .55 : .095) * (1.15 - .15 * big)); vec4 m = viewMatrix * vec4(p, 1.); gl_Position = projectionMatrix * m; gl_PointSize = max(2., .13 * big * unit / -m.z);
+}`, fragmentShader: `varying vec4 vC; void main() { vec2 d = gl_PointCoord * 2. - 1.; float r = dot(d, d); if (r > 1.) discard; gl_FragColor = vec4(vC.rgb * vC.a * (exp(-r * 5.) * 1.4 + .25 * (1. - r)), 1.); }` }));
+  dust.frustumCulled = false; dust.renderOrder = 5; scene.add(dust);
+  const plain = new THREE.Group(); for (const [o, m] of swap) { const k = new THREE.Mesh(o.geometry, m); plain.add(k) } gl.compileAsync(plain, cam, scene).catch(() => {}); // ふだんの材質を演出中に用意しておく
+}
+function rise(dt) {
+  if (!dust) { gather(); $('cap').style.opacity = 0 } intro += dt; const t = intro; if (t >= LEN) return calmDown();
+  dust.material.uniforms.it.value = t; dust.material.uniforms.unit.value = 1 / G.px.value; G.rv.value = -1 + 18 * (t - RISE[0] - .06) / (RISE[1] - RISE[0]) - 1; const k = ss(1.3, 2.9, t); G.dim.value = .07 + .93 * k * k; snow.material.color.set(0xfff4f0).multiplyScalar(.3 + .7 * k);
+}
+function calmDown() { if (intro < 0) return; intro = -1; $('cap').style.opacity = ''; for (const [o, m] of swap) o.material = m; swap.length = 0; G.rv.value = 99; G.dim.value = 1; snow.material.color.set(0xfff4f0); if (dust) { scene.remove(dust); dust.geometry.dispose(); dust.material.dispose(); dust = null } }
 
 // ---------- 操作 ----------
 const orb = new OrbitControls(cam, gl.domElement); orb.enablePan = false; orb.enableDamping = true; orb.minPolarAngle = .35; orb.maxPolarAngle = 1.62; orb.autoRotateSpeed = 1.6; orb.target.set(0, 7.5, 0);
@@ -257,12 +309,12 @@ const CAPS = [[["あ",0.15],["け",0.327],["ま",0.433],["し",0.584],["て",0.6
 const END = MORA.at(-1)[1], LATE = END - 1.356, LINE2 = CAPS[1][0][1] - .12;
 $('cap').innerHTML = CAPS.map(l => `<div>${l.map(c => `<span>${c[0]}</span>`).join('')}</div>`).join(''); const lines = [...$('cap').children];
 const clock = new THREE.Clock(); let T = 0, talk = 99, wav = 99, lips = 0, sway = 0; const voice = $('voice');
-$('greet').onclick = () => { goFront(); talk = 0; wav = 99; voice.currentTime = 0; voice.play().catch(() => {}) };
-$('wave').onclick = () => { goFront(); wav = 0 };
+$('greet').onclick = () => { calmDown(); goFront(); talk = 0; wav = 99; voice.currentTime = 0; voice.play().catch(() => {}) };
+$('wave').onclick = () => { calmDown(); goFront(); wav = 0 };
 
 // 重い端末では毛の本数と解像度を下げる
 let level = 0, slow = 0, seen = 0;
-function pace(raw) { if (raw > .25 || ++seen < 20) return; slow += (raw - slow) * .05; if (seen > 70 && slow > .030 && level < 3) { level++; seen = 0; slow = 0; const k = [1, .6, .4, .25][level]; ratio = min(devicePixelRatio, [2, 1.5, 1.25, 1][level]); for (const f of furs) f.g.instanceCount = max(1, f.n * k | 0); G.thick.value = k ** -.45; const p = cam.position.clone(); fit(); cam.position.copy(p) } }
+function pace(raw) { if (intro >= 0 || raw > .25 || ++seen < 20) return; slow += (raw - slow) * .05; if (seen > 70 && slow > .030 && level < 3) { level++; seen = 0; slow = 0; const k = [1, .6, .4, .25][level]; ratio = min(devicePixelRatio, [2, 1.5, 1.25, 1][level]); for (const f of furs) f.g.instanceCount = max(1, f.n * k | 0); G.thick.value = k ** -.45; const p = cam.position.clone(); fit(); cam.position.copy(p) } }
 
 // ---------- 動き ----------
 function tick() {
@@ -282,7 +334,8 @@ function tick() {
   if (m) { for (let i = 0; i < NS; i++) { sp[i * 3 + 1] -= dt * (.8 + i % 5 * .18); sp[i * 3] += dt * .3 * sin(T + i); if (sp[i * 3 + 1] < 0) sp[i * 3 + 1] = 20 } snow.geometry.attributes.position.needsUpdate = true }
   const now = talk > LINE2 && late < 3.6 ? 1 : 0; lines.forEach((l, i) => { l.hidden = i !== now; [...l.children].forEach((c, k) => c.classList.toggle('off', talk < CAPS[i][k][1])) });
   if (turn !== null) { const o = cam.position.clone().sub(orb.target), s = new THREE.Spherical().setFromVector3(o); let k = (turn - s.theta) % (2 * PI); if (k > PI) k -= 2 * PI; if (k < -PI) k += 2 * PI; s.theta += k * (1 - exp(-dt * 6)); s.phi += (1.48 - s.phi) * (1 - exp(-dt * 6)); cam.position.setFromSpherical(s).add(orb.target); if (abs(k) < .003) turn = null }
-  orb.update(dt); gl.render(scene, cam); if (gl.domElement.style.visibility) { gl.domElement.style.visibility = ''; $('msg').remove() }
+  if (intro >= 0) rise(dt);
+  orb.update(dt); gl.render(scene, cam); if (gl.domElement.style.opacity) { gl.domElement.style.opacity = ''; $('msg').remove() }
 }
 gl.setAnimationLoop(tick);
 </script></body></html>
